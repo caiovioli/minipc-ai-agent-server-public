@@ -225,7 +225,7 @@ button,select,input{background:var(--bg);color:var(--fg);border:1px solid var(--
   <strong>IA-FIRST Command Center</strong>
   <div class="tabs">
     <button class="tab active" onclick="showTab('chats',this)">Chats 50/50</button>
-    <button class="tab" onclick="showTab('missions',this)">MissÃµes</button>
+    <button class="tab" onclick="showTab('missions',this)">Missões</button>
     <button class="tab" onclick="showTab('models',this)">Modelos & Benchmarks</button>
   </div>
   <div>
@@ -234,7 +234,7 @@ button,select,input{background:var(--bg);color:var(--fg);border:1px solid var(--
   </div>
 </header>
 <div id="auth-bar" style="display:none;align-items:center;gap:8px;padding:10px 14px;background:#1e293b;border-bottom:1px solid var(--border)">
-  <span>SessÃ£o nÃ£o autenticada (<a href="/" style="color:var(--accent)">Entrar no OpenClaw</a> ou digite a senha):</span>
+  <span>Sessão não autenticada (<a href="/" style="color:var(--accent)">Entrar no OpenClaw</a> ou digite a senha):</span>
   <input id="auth-pw" type="password" placeholder="Senha do OpenClaw" onkeydown="if(event.key==='Enter')unlockWithPassword()" />
   <button onclick="unlockWithPassword()">Desbloquear</button>
   <span id="auth-err" style="color:#f87171"></span>
@@ -244,23 +244,23 @@ button,select,input{background:var(--bg);color:var(--fg);border:1px solid var(--
     <div id="left" class="pane">
       <div class="row"><select id="m-left"></select></div>
       <div id="c-left" class="chat-box"></div>
-      <div class="row"><input id="i-left" placeholder="Mensagem (SessÃ£o A)..." onkeydown="if(event.key==='Enter')sendChat('cc-left','m-left','i-left','c-left')"/><button onclick="sendChat('cc-left','m-left','i-left','c-left')">Enviar</button></div>
+      <div class="row"><input id="i-left" placeholder="Mensagem (Sessão A)..." onkeydown="if(event.key==='Enter')sendChat('cc-left','m-left','i-left','c-left')"/><button onclick="sendChat('cc-left','m-left','i-left','c-left')">Enviar</button></div>
     </div>
     <div id="divider"></div>
     <div id="right" class="pane">
       <div class="row"><select id="m-right"></select></div>
       <div id="c-right" class="chat-box"></div>
-      <div class="row"><input id="i-right" placeholder="Mensagem (SessÃ£o B)..." onkeydown="if(event.key==='Enter')sendChat('cc-right','m-right','i-right','c-right')"/><button onclick="sendChat('cc-right','m-right','i-right','c-right')">Enviar</button></div>
+      <div class="row"><input id="i-right" placeholder="Mensagem (Sessão B)..." onkeydown="if(event.key==='Enter')sendChat('cc-right','m-right','i-right','c-right')"/><button onclick="sendChat('cc-right','m-right','i-right','c-right')">Enviar</button></div>
     </div>
   </div>
 </div>
 <div id="v-missions" class="view" style="padding:14px;overflow:auto;flex-direction:column;">
-  <div class="card"><h3>MissÃµes & GovernanÃ§a</h3><div id="missions"></div></div>
+  <div class="card"><h3>Missões & Governança</h3><div id="missions"></div></div>
 </div>
 <div id="v-models" class="view" style="padding:14px;overflow:auto;flex-direction:column;">
   <div class="card">
     <h3>Modelos & Benchmarks</h3>
-    <input id="filter" placeholder="Filtrar nÃ³/modelo..." oninput="renderModels()"/>
+    <input id="filter" placeholder="Filtrar nó/modelo..." oninput="renderModels()"/>
     <div id="chart" style="margin:10px 0;"></div>
     <div id="models"></div>
   </div>
@@ -319,7 +319,7 @@ async function loadAll(){
   renderMissions();renderModels();
 }
 function renderMissions(){
-  document.getElementById('missions').innerHTML='<table><tr><th>ID</th><th>Estado</th><th>TÃ­tulo</th><th>AÃ§Ãµes</th></tr>'+
+  document.getElementById('missions').innerHTML='<table><tr><th>ID</th><th>Estado</th><th>Título</th><th>Ações</th></tr>'+
     state.missions.map(x=>'<tr><td>'+x.mission_id+'</td><td>'+x.state+'</td><td>'+x.title+'</td><td><button onclick="missionAct(\\''+x.mission_id+'\\',\\'approve\\')">Aprovar</button> <button onclick="missionAct(\\''+x.mission_id+'\\',\\'reject\\')">Rejeitar</button></td></tr>').join('')+'</table>';
 }
 function renderModels(){
@@ -331,7 +331,7 @@ function renderModels(){
   document.getElementById('chart').innerHTML='<svg width="100%" height="'+(bench.length*26+10)+'">'+
     bench.map((b,i)=>'<text x="0" y="'+(i*26+16)+'" fill="currentColor" font-size="11">'+b.model_id+' ('+b.latest_tps+' t/s)</text>'+
     '<rect x="170" y="'+(i*26+5)+'" width="'+Math.round((b.latest_tps/maxTps)*220)+'" height="14" fill="var(--accent)" rx="3"/>').join('')+'</svg>';
-  document.getElementById('models').innerHTML='<table><tr><th>NÃ³</th><th>Modelo</th><th>Ctx</th><th>Ãšlt. T/s</th><th>MÃ©dia T/s</th></tr>'+
+  document.getElementById('models').innerHTML='<table><tr><th>Nó</th><th>Modelo</th><th>Ctx</th><th>Últ. T/s</th><th>Média T/s</th></tr>'+
     rows.map(m=>{const t=telMap[m.full_id]||{};return '<tr><td>'+m.node+'</td><td>'+m.id+'</td><td>'+m.contextWindow+'</td><td>'+(t.latest_tps??'N/D')+'</td><td>'+(t.weighted_avg_tps??'N/D')+'</td></tr>';}).join('')+'</table>';
 }
 const div=document.getElementById('divider'),left=document.getElementById('left');
@@ -340,7 +340,7 @@ async function unlockWithPassword(){
   const pw=document.getElementById('auth-pw').value;
   const r=await fetch(API_BASE+'/auth',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});
   if(r.ok){document.getElementById('auth-pw').value='';document.getElementById('auth-err').textContent='';loadAll();}
-  else{document.getElementById('auth-err').textContent='Senha invÃ¡lida';}
+  else{document.getElementById('auth-err').textContent='Senha inválida';}
 }
 async function tryAutoAuth(){
   const r0=await fetch(API_BASE+'/models',{credentials:'same-origin'});
@@ -425,6 +425,36 @@ const server = http.createServer(async (req, res) => {
       'Set-Cookie': `cc_session=${encodeURIComponent(signSession())}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000; Secure`
     });
     return res.end(JSON.stringify({ ok: true }));
+  }
+  if (urlPath === '/dl' && req.method === 'GET') {
+    const q = new URL(req.url || '/', 'http://127.0.0.1').searchParams;
+    const rootKey = q.get('root') || 'ws';
+    const rel = String(q.get('f') || '').replace(/^[/\\]+/, '');
+    const sig = String(q.get('sig') || '');
+    const roots = {
+      ws: 'C:\\ai-server\\workspaces\\ia-first',
+      handoffs: 'C:\\ai-server\\logs\\handoffs'
+    };
+    const baseDir = roots[rootKey];
+    if (!baseDir || !rel || rel.includes('..') || /secrets|\.env|\.key|\.pem|\.sqlite|credentials/i.test(rel)) {
+      res.writeHead(400); return res.end('Invalid file path');
+    }
+    const expectedSig = crypto.createHmac('sha256', GATEWAY_PW).update(`${rootKey}:${rel}`).digest('hex').slice(0, 24);
+    const sigOk = sig && sig.length === expectedSig.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig));
+    if (!sigOk && !checkAuth(req)) {
+      res.writeHead(401); return res.end('Unauthorized');
+    }
+    const target = path.resolve(path.join(baseDir, rel));
+    if (!target.toLowerCase().startsWith(baseDir.toLowerCase()) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      res.writeHead(404); return res.end('File not found');
+    }
+    const fname = path.basename(target).replace(/["\r\n]/g, '_');
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': `attachment; filename="${fname}"`,
+      'Cache-Control': 'no-store'
+    });
+    return fs.createReadStream(target).pipe(res);
   }
   if (!checkAuth(req)) {
     res.writeHead(401, { 'Content-Type': 'application/json' });

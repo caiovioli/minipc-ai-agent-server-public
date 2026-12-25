@@ -19,17 +19,36 @@ const MISSIONS_DIR = path.join(REPO_DIR, 'jarvis', 'missions');
 
 if (!fs.existsSync(MISSIONS_DIR)) fs.mkdirSync(MISSIONS_DIR, { recursive: true });
 
-function loadFreeLMKey() {
+function loadEnvVar(name) {
   try {
     const lines = fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/);
     for (const l of lines) {
-      const m = l.match(/^FREELM_SERVER_KEY=(.+)$/);
+      const m = l.match(new RegExp(`^${name}=(.+)$`));
       if (m) return m[1].trim().replace(/^["']|["']$/g, '');
     }
   } catch {}
   return '';
 }
-const FREELM_KEY = loadFreeLMKey();
+const FREELM_KEY = loadEnvVar('FREELM_SERVER_KEY');
+const GATEWAY_PW = loadEnvVar('OPENCLAW_GATEWAY_PASSWORD');
+
+function makeDownloadUrl(absPath) {
+  try {
+    const resolved = path.resolve(String(absPath || ''));
+    const roots = [
+      { key: 'ws', dir: 'C:\\ai-server\\workspaces\\ia-first' },
+      { key: 'handoffs', dir: 'C:\\ai-server\\logs\\handoffs' }
+    ];
+    for (const r of roots) {
+      if (resolved.toLowerCase().startsWith(r.dir.toLowerCase() + '\\')) {
+        const rel = resolved.slice(r.dir.length + 1).replace(/\\/g, '/');
+        const sig = crypto.createHmac('sha256', GATEWAY_PW || 'jarvis').update(`${r.key}:${rel}`).digest('hex').slice(0, 24);
+        return `https://<TAILSCALE_HOST>.ts.net/dl?root=${r.key}&f=${encodeURIComponent(rel)}&sig=${sig}`;
+      }
+    }
+  } catch {}
+  return '';
+}
 
 const db = new DatabaseSync(JARVIS_DB);
 db.exec(`
@@ -574,6 +593,36 @@ const server = http.createServer(async (req, res) => {
       blocked: [{ worker_id: 'mini-pc-cpu', node: 'mini-pc', provider: 'ollama', state: 'SUSPENSO PELO PROPRIETÁRIO' }]
     }));
   }
+  if (p === '/dl' && req.method === 'GET') {
+    const q = new URL(req.url || '/', 'http://127.0.0.1').searchParams;
+    const rootKey = q.get('root') || 'ws';
+    const rel = String(q.get('f') || '').replace(/^[/\\]+/, '');
+    const sig = String(q.get('sig') || '');
+    const roots = {
+      ws: 'C:\\ai-server\\workspaces\\ia-first',
+      handoffs: 'C:\\ai-server\\logs\\handoffs'
+    };
+    const baseDir = roots[rootKey];
+    if (!baseDir || !rel || rel.includes('..') || /secrets|\.env|\.key|\.pem|\.sqlite|credentials/i.test(rel)) {
+      res.writeHead(400); return res.end('Invalid file path');
+    }
+    const expectedSig = crypto.createHmac('sha256', GATEWAY_PW || 'jarvis').update(`${rootKey}:${rel}`).digest('hex').slice(0, 24);
+    const sigOk = sig && sig.length === expectedSig.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig));
+    if (!sigOk) {
+      res.writeHead(401); return res.end('Unauthorized');
+    }
+    const target = path.resolve(path.join(baseDir, rel));
+    if (!target.toLowerCase().startsWith(baseDir.toLowerCase()) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      res.writeHead(404); return res.end('File not found');
+    }
+    const fname = path.basename(target).replace(/["\r\n]/g, '_');
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': `attachment; filename="${fname}"`,
+      'Cache-Control': 'no-store'
+    });
+    return fs.createReadStream(target).pipe(res);
+  }
   if (p === '/missions' && req.method === 'GET') {
     const missions = db.prepare('SELECT * FROM jarvis_missions ORDER BY created_at DESC LIMIT 30').all();
     const tasks = db.prepare('SELECT * FROM jarvis_tasks ORDER BY seq ASC').all();
@@ -948,16 +997,24 @@ const server = http.createServer(async (req, res) => {
         fs.writeFileSync(planPath, planDoc, 'utf8');
         try { fs.writeFileSync(workspacePlanPath, planDoc, 'utf8'); } catch {}
         extractAndSaveDeepseekLearnings(dsPlan);
+        const dlLinks = [handoffPath, planPath, ...downloadedFiles, ...projectFiles]
+          .map(fp => {
+            const u = makeDownloadUrl(fp);
+            return u ? `[Baixar ${path.basename(fp)}](${u})` : '';
+          })
+          .filter(Boolean);
         if (dsPlan) {
           deepseekNotice = [
             `[REGRAS]: ${REGRAS_PATH}`,
             `[HANDOFF SALVO]: ${handoffPath}`,
             `[PLANO/RACIOCINIO DEEPSEEK SALVO]: ${planPath} (copia no workspace: ${workspacePlanPath})`,
             ...(downloadedFiles.length ? [`[ARQUIVOS BAIXADOS DO DEEPSEEK]: ${downloadedFiles.join(', ')}`] : []),
+            ...(dlLinks.length ? [`[LINKS DE DOWNLOAD NA CONVERSA]: ${dlLinks.join(' | ')}`] : []),
             '',
             dsPlan.slice(0, 12000),
             '',
             `INSTRUCAO DE EXECUCAO POR ETAPAS: Interprete o plano ou raciocinio do DeepSeek acima (mesmo se parcial/incompleto) e comece imediatamente a desenvolver e executar por etapas concretas (leia ${workspacePlanPath} se precisar ver o restante). NAO dependa de uma resposta perfeita do DeepSeek para avancar.`,
+            `EXIBICAO OBRIGATORIA DE DOWNLOAD NA CONVERSA: Sempre que citar, criar ou alterar qualquer arquivo na resposta ao usuario, inclua um link clicavel [Baixar <nome>](url) usando os links de [LINKS DE DOWNLOAD NA CONVERSA] acima (nunca apenas o caminho em texto).`,
             `REGRA OBRIGATORIA DE AUDITORIA PRE-ENTREGA (META 10/10, ACEITE > 9/10): Antes de responder ao usuario que o resultado esta pronto, faca checagem tecnica (links #id existentes, classes CSS corretas, JS/formulario funcional, UTF-8) E solicite auditoria de qualidade ao DeepSeek executando via exec: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_GERADO> "Audite o projeto gerado contra o objetivo '${cleanObjective.slice(0, 180)}' e regras.md buscando nota 10/10. Aponte qualquer bug (links quebrados, classes erradas, responsividade, placeholders, UX) e de uma nota de 0 a 10. So aprove se a nota for > 9/10." Salve o parecer em ${HANDOFFS_DIR}\\${tsTag}-deepseek-review.md. Se a nota for <= 9/10, corrija todos os pontos e reenvie para nova auditoria. Apos nota > 9/10, publique em repositorio GitHub PUBLICO (--public) com link externo de visualizacao (habilite GitHub Pages se houver HTML/index.html, retornando https://caiovioli.github.io/<repo>/ e https://github.com/caiovioli/<repo>) junto aos logs (${HANDOFFS_DIR}) e docs.`
           ].join('\n');
         }
