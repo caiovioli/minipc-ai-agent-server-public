@@ -25,9 +25,10 @@ Nó: `mini-pc` (`<TAILSCALE_IP>`, conta `<TAILSCALE_ACCOUNT>`, `ForceDaemon=True
 
 ```text
 https://<TAILSCALE_HOST>.ts.net (Funnel on)
-|-- /    proxy https+insecure://127.0.0.1:7753   (OpenClaw Gateway)
-|-- /cc  proxy http://127.0.0.1:7754             (Command Center)
-|-- /top proxy http://127.0.0.1:7755             (TOP Command Center)
+|-- /         proxy https+insecure://127.0.0.1:7753   (OpenClaw Gateway — UI original com Jarvis padrão)
+|-- /cc       proxy http://127.0.0.1:7754             (Command Center)
+|-- /top      proxy http://127.0.0.1:7755             (TOP Command Center)
+|-- /openclaw proxy https+insecure://127.0.0.1:7753   (Alias OpenClaw Gateway)
 ```
 
 ---

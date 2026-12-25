@@ -8,6 +8,7 @@
 
 | Provedor | API / Protocolo | Endpoint | Autenticação | Status |
 |---|---|---|---|---|
+| `jarvis` | `openai-completions` | `http://127.0.0.1:7756/v1` | Local (`jarvis-local`) | Ativo (**Padrão para novas conversas**) |
 | `freelm` | `openai-completions` | `http://127.0.0.1:4000/v1` | Bearer `FREELM_SERVER_KEY` | Ativo |
 | `ollama-avell` | `ollama` | `http://127.0.0.1:11435` | Túnel SSH (`MiniPC-AI-AVELL-Tunnel`) | Ativo |
 | `ollama-2060` | `ollama` | `http://127.0.0.1:11436` | Túnel SSH (LIAN-LI RTX 2060) | Ativo |

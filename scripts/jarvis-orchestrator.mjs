@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS jarvis_events (
 const WORKERS = [
   { worker_id: 'avell-gpu', node: 'avell', provider: 'ollama-avell', endpoint: 'http://127.0.0.1:11435' },
   { worker_id: 'lianli-rtx2060', node: 'lian-li', provider: 'ollama-2060', endpoint: 'http://127.0.0.1:11436' },
-  { worker_id: 'xiaomi-termux', node: 'xiaomi', provider: 'xiaomi-llm', endpoint: 'http://192.168.31.137:8080/v1' },
+  { worker_id: 'xiaomi-termux', node: 'xiaomi', provider: 'xiaomi-llm', endpoint: 'http://<XIAOMI_LAN_IP>:8080/v1' },
   { worker_id: 'nuvem-1', node: 'nuvem', provider: 'freelm', endpoint: 'http://127.0.0.1:4000/v1' },
   { worker_id: 'nuvem-2', node: 'nuvem', provider: 'freelm', endpoint: 'http://127.0.0.1:4000/v1' }
 ];
@@ -602,6 +602,80 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       res.writeHead(500);
       return res.end(JSON.stringify({ ok: false, error: e.message }));
+    }
+  }
+  if (p === '/v1/models' && req.method === 'GET') {
+    return res.end(JSON.stringify({
+      object: 'list',
+      data: [{ id: 'auto', object: 'model', created: Math.floor(Date.now() / 1000), owned_by: 'jarvis' }]
+    }));
+  }
+  if (p === '/v1/chat/completions' && req.method === 'POST') {
+    const body = await readBody(req).catch(() => ({}));
+    const msgs = Array.isArray(body.messages) ? body.messages : [];
+    const lastUser = [...msgs].reverse().find(m => m && m.role === 'user');
+    const promptText = msgs.length <= 1
+      ? String(lastUser?.content || '')
+      : msgs.map(m => `[${m.role || 'user'}]: ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')}`).join('\n\n');
+    const stream = Boolean(body.stream);
+    const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
+    const compId = 'chatcmpl-' + crypto.randomUUID().slice(0, 12);
+    const created = Math.floor(Date.now() / 1000);
+
+    // When OpenClaw sends native tool definitions, forward directly to FreeLM (tool-capable) so tool_calls work seamlessly
+    if (hasTools) {
+      try {
+        const fRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+          body: JSON.stringify({ ...body, model: 'tools' })
+        });
+        res.writeHead(fRes.status, {
+          'Content-Type': fRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
+          'Cache-Control': 'no-cache'
+        });
+        if (!fRes.body) return res.end();
+        const reader = fRes.body.getReader();
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+        return res.end();
+      } catch (e) {
+        if (!res.headersSent) { res.writeHead(502); return res.end(JSON.stringify({ error: { message: e.message } })); }
+        return res.end();
+      }
+    }
+
+    if (stream) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      try {
+        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: 'jarvis/auto', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`);
+        await smartChat(promptText, (delta) => {
+          res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: 'jarvis/auto', choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] })}\n\n`);
+        });
+        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: 'jarvis/auto', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+        res.write('data: [DONE]\n\n');
+      } catch (e) {
+        res.write(`data: ${JSON.stringify({ error: { message: e.message } })}\n\n`);
+      }
+      return res.end();
+    } else {
+      try {
+        const r = await smartChat(promptText);
+        return res.end(JSON.stringify({
+          id: compId,
+          object: 'chat.completion',
+          created,
+          model: 'jarvis/auto',
+          choices: [{ index: 0, message: { role: 'assistant', content: r.reply }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+        }));
+      } catch (e) {
+        res.writeHead(500);
+        return res.end(JSON.stringify({ error: { message: e.message } }));
+      }
     }
   }
   if (p === '/provision' && req.method === 'POST') {

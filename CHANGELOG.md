@@ -6,6 +6,7 @@
 
 ## [2026-12-25] — Expansão IA-FIRST & Auditoria Operacional
 - Criados os repositórios `caiovioli/minipc-ai-agent-server-private` e `caiovioli/minipc-ai-agent-server-public` com `IA_FIRST.md` e snapshots sanitizados (`config/openclaw.sanitized.json` / `config/openclaw.example.json`).
+- Adicionados endpoints OpenAI-compatible (`/v1/models`, `/v1/chat/completions`) ao `jarvis-orchestrator.mjs` (`7756`) e registrado `jarvis/auto` como modelo selecionável e padrão no OpenClaw (`openclaw.json`), preservando 100% dos recursos originais do OpenClaw na rota principal `/`.
 - Expandida documentação técnica em `docs/`: `JARVIS.md`, `COMMAND_CENTER.md`, `AGENTS.md`, `MODELS.md`, `TASKS.md`, `NETWORK.md`, `SECURITY_AUDIT.md`, `BACKUPS.md`, `LOGS.md` e `RUNBOOK.md`.
 - Documentado estado em execução: OpenClaw `2026.12.13` na porta `7753` (TLS), Tailscale Funnel (`/`, `/cc`, `/top`), cron nativo `Memory Dreaming Promotion`, e Ollama local `11434` suspenso.
 
@@ -17,6 +18,6 @@
 - Migração do OpenClaw Gateway para HTTPS na porta `7753` com Tailscale Funnel (`OPENCLAW-HTTPS-7753.md`) e suspensão do Ollama local no MINI-PC.
 
 ## [2026-12-16] — Implantação Inicial e Homologação
-- Implantação base no `DESKTOP-H99S3IU`: OpenCode `v2.5.1` (`4096`), FreeLM `v0.7.2` (`4000`, `freelm-server.mjs`), OpenClaw `2026.12.13`, Tailscale Unattended e tarefas `MiniPC-AI-*`.
+- Implantação base no `<HOSTNAME>`: OpenCode `v2.5.1` (`4096`), FreeLM `v0.7.2` (`4000`, `freelm-server.mjs`), OpenClaw `2026.12.13`, Tailscale Unattended e tarefas `MiniPC-AI-*`.
 - Adotado protocolo permanente `TERMINAL-60` (teto rígido de `300s`) e política `R$ 0` em `C:\ProgramData\opencode\opencode.json`.
 

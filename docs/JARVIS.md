@@ -59,6 +59,8 @@ O Jarvis mantém 5 workers registrados na inicialização e **bloqueia explicita
 | `POST /missions/:id/action` | Ações `pause`, `resume`, `cancel` |
 | `GET /events` | Últimos 50 eventos em `jarvis_events` |
 | `POST /chat` / `POST /chat/stream` | Chat direto (`smartChat`) com fallback entre workers ociosos (SSE em `/chat/stream`) |
+| `GET /v1/models` | Lista modelo OpenAI-compatible `auto` para integração nativa no OpenClaw |
+| `POST /v1/chat/completions` | Endpoint OpenAI-compatible (streaming SSE e JSON) usado pelo OpenClaw (`jarvis/auto`); encaminha chamadas com `tools` nativos para `freelm/tools` e demais chats para `smartChat` |
 | `POST /provision` | Faz `api/pull` apenas em `ollama-avell` ou `ollama-2060` (timeout `240s`) |
 
 ### Comandos CLI (`jarvis-cli.mjs`)
