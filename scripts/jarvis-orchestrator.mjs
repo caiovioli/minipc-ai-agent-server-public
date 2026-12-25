@@ -723,19 +723,110 @@ const server = http.createServer(async (req, res) => {
     const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only/i.test(lastUserRaw.slice(0, 500));
     let deepseekNotice = '';
 
-    // 1. New human request -> create timestamped handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
-    if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 4) {
+    const buildConversationTranscript = (allMsgs) => {
+      const lines = [];
+      const slice = allMsgs.slice(-16);
+      for (const m of slice) {
+        if (!m || !m.role) continue;
+        if (m.role === 'system' || m.role === 'developer') continue;
+        const raw = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
+        if (m.role === 'user') {
+          const u = extractHumanObjective(raw);
+          if (u && !/for this turn only/i.test(u)) lines.push(`- **Usuário:** ${u.slice(0, 500)}`);
+        } else if (m.role === 'assistant') {
+          const a = raw.replace(/\s+/g, ' ').trim();
+          if (a) lines.push(`- **Assistente:** ${a.slice(0, 600)}`);
+        } else if (m.role === 'tool') {
+          const t = raw.replace(/\s+/g, ' ').trim();
+          if (t) lines.push(`- **Tool/PS:** ${t.slice(0, 400)}`);
+        }
+      }
+      return lines.join('\n').slice(-6500);
+    };
+
+    const synthesizeSmartHandoff = async (latestMsg, transcript) => {
+      const synthSystem = [
+        'Você é o Preparador de Handoff do Jarvis.',
+        'Analise TODO o histórico da conversa do OpenClaw abaixo + a última mensagem do usuário.',
+        'NUNCA repita apenas "continue", "faz", "sim" ou frases curtas sem contexto.',
+        'Escreva em português um handoff claro e autossuficiente para o DeepSeek saber exatamente do que se trata o projeto, o que já foi feito, o que falhou/parou e o que precisa ser feito agora.',
+        'Formato obrigatório:',
+        '### Objetivo Real Consolidado',
+        '(descreva o objetivo completo inferido da conversa)',
+        '### O Que Já Foi Feito',
+        '(liste arquivos, comandos, decisões e resultados já obtidos)',
+        '### Ponto Atual / Pendências',
+        '(onde parou e o que o usuário está pedindo agora)'
+      ].join('\n');
+      const synthUser = `Última mensagem do usuário: "${latestMsg}"\n\nHistórico da conversa no OpenClaw:\n${transcript || '(primeira mensagem da conversa)'}`;
+
+      // 1) Tenta FreeLM rápido (nuvem)
+      try {
+        const fRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+          body: JSON.stringify({
+            model: 'fast',
+            stream: false,
+            max_tokens: 700,
+            messages: [{ role: 'system', content: synthSystem }, { role: 'user', content: synthUser }]
+          }),
+          signal: AbortSignal.timeout(15000)
+        });
+        if (fRes.ok) {
+          const fj = await fRes.json().catch(() => null);
+          const ft = fj?.choices?.[0]?.message?.content?.trim();
+          if (ft && ft.length > 40) return ft;
+        }
+      } catch {}
+
+      // 2) Fallback na Avell (qwen2.5:1.5b ou exaone-deep:2.4b, keep_alive: 0)
+      for (const m of ['qwen2.5:1.5b', 'exaone-deep:2.4b']) {
+        try {
+          const aRes = await fetch('http://127.0.0.1:11435/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: m,
+              stream: false,
+              keep_alive: 0,
+              max_tokens: 700,
+              messages: [{ role: 'system', content: synthSystem }, { role: 'user', content: synthUser }]
+            }),
+            signal: AbortSignal.timeout(25000)
+          });
+          if (aRes.ok) {
+            const aj = await aRes.json().catch(() => null);
+            const at = aj?.choices?.[0]?.message?.content?.trim();
+            if (at && at.length > 40) return at;
+          }
+        } catch {}
+      }
+      return '';
+    };
+
+    // 1. New human request -> synthesize full conversation handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
+    if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2) {
       const handoffPath = path.join(HANDOFFS_DIR, `${tsTag}-handoff.md`);
       const planPath = path.join(HANDOFFS_DIR, `${tsTag}-deepseek-plan.md`);
       const workspacePlanPath = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md';
+      const transcript = buildConversationTranscript(msgs);
+      const smartSummary = msgs.length > 1 || cleanObjective.length < 35
+        ? await synthesizeSmartHandoff(cleanObjective, transcript)
+        : '';
+
       const handoffMd = [
-        `# Handoff para DeepSeek — ${new Date().toISOString()}`,
+        `# Handoff Contextualizado para DeepSeek — ${new Date().toISOString()}`,
         '',
-        '## Objetivo Interpretado do Usuário',
+        '## Última Mensagem do Usuário',
         cleanObjective,
         '',
+        ...(smartSummary ? ['## Síntese Contextual (Gerada a partir do Histórico Completo)', smartSummary, ''] : []),
+        '## Histórico da Conversa no OpenClaw',
+        transcript || `- **Usuário:** ${cleanObjective}`,
+        '',
         '## Instrução',
-        'Siga integralmente as regras, o ambiente, o formato de resposta e a rubrica Nota >= 9/10 descritos no arquivo `regras.md` anexado.'
+        'Considere TODO o histórico acima e os passos anteriores (não apenas a última mensagem isolada). Siga integralmente as regras, o ambiente, o formato de resposta e a rubrica Nota >= 9/10 descritos no arquivo `regras.md` anexado.'
       ].join('\n');
       fs.writeFileSync(handoffPath, handoffMd, 'utf8');
 
