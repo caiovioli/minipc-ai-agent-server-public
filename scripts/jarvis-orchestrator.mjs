@@ -1052,6 +1052,11 @@ const server = http.createServer(async (req, res) => {
             return u ? `[Baixar ${path.basename(fp)}](${u})` : '';
           })
           .filter(Boolean);
+        const pipelineChecklist = [
+          `- [OK] Interpretação do prompt + histórico + skills (${convSlug}) -> [Baixar ${path.basename(handoffPath)}](${makeDownloadUrl(handoffPath)})`,
+          `- [${dsPlan.startsWith('[DEEPSEEK_PARCIAL') ? 'PARCIAL' : 'OK'}] Consulta ao DeepSeek Web (DeepThink + Pesquisa) -> [Baixar ${path.basename(planPath)}](${makeDownloadUrl(planPath)})`,
+          ...(downloadedFiles.length ? [`- [OK] Download de ${downloadedFiles.length} arquivo(s) do DeepSeek`] : [])
+        ].join('\n');
         if (dsPlan) {
           deepseekNotice = [
             `[REGRAS]: ${REGRAS_PATH}`,
@@ -1060,10 +1065,13 @@ const server = http.createServer(async (req, res) => {
             ...(downloadedFiles.length ? [`[ARQUIVOS BAIXADOS DO DEEPSEEK]: ${downloadedFiles.join(', ')}`] : []),
             ...(dlLinks.length ? [`[LINKS DE DOWNLOAD NA CONVERSA]: ${dlLinks.join(' | ')}`] : []),
             '',
+            '[ETAPAS DO PIPELINE JA CONCLUIDAS PELO JARVIS]:',
+            pipelineChecklist,
+            '',
             dsPlan.slice(0, 12000),
             '',
             `INSTRUCAO ANTI-PARADA E ROADMAP POR ETAPAS: NAO pare diante de erros ou respostas incompletas. Interprete o que ja foi entregue ate aqui, fragmente o restante em um roadmap de etapas pequenas e avance uma etapa por vez com edicoes cirurgicas localizadas. Crie/clone novos projetos sempre dentro de C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>. Leia ${workspacePlanPath} se precisar ver o restante.`,
-            `EXIBICAO OBRIGATORIA DE DOWNLOAD NA CONVERSA: Sempre que citar, criar ou alterar qualquer arquivo na resposta ao usuario, inclua obrigatoriamente links clicaveis de download: [Baixar <nome>](url) usando os links de [LINKS DE DOWNLOAD NA CONVERSA] acima E, quando publicado no GitHub, o link de download do GitHub (https://raw.githubusercontent.com/<GITHUB_USER>/<repo>/main/<arquivo> ou blob/main/<arquivo>).`,
+            `EXIBICAO OBRIGATORIA NA RESPOSTA AO USUARIO: Alem da resposta principal, SEMPRE inclua no final: (1) "## Roteiro e Etapas Executadas" listando [OK]/[PARCIAL]/[FALHA] de cada etapa do pipeline (Handoff, DeepSeek, Execucao/Failover, Auditoria, GitHub) usando [ETAPAS DO PIPELINE JA CONCLUIDAS PELO JARVIS]; (2) "## Roadmap de Execucao" com todas as etapas fragmentadas do objetivo e seus status; (3) "## Arquivos Gerados" com links clicaveis [Baixar <nome>](url) de [LINKS DE DOWNLOAD NA CONVERSA] e GitHub.`,
             `REGRA OBRIGATORIA DE AUDITORIA PRE-ENTREGA (SINTAXE + ARQUIVO COMPLETO + ATE 10 CICLOS, ACEITE > 9/10): Antes de responder que esta pronto: (1) verifique erros de sintaxe (node --check / py_compile / validacao HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) envie o ARQUIVO COMPLETO ja editado para auditoria no DeepSeek: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_COMPLETO_EDITADO> "Audite o arquivo completo editado contra o objetivo '${cleanObjective.slice(0, 180)}' e regras.md buscando nota 10/10. Aponte qualquer bug ou melhoria e de uma nota de 0 a 10. So aprove se > 9/10." Salve em ${HANDOFFS_DIR}\\${tsTag}-${convSlug}-deepseek-review.md; (3) se a nota for <= 9/10 ou houver melhorias sugeridas, aplique-as cirurgicamente, revalide sintaxe e repita a auditoria — limitado a no maximo 10 ciclos. Apos nota > 9/10, publique em repositorio GitHub PUBLICO (--public) com link externo (GitHub Pages se HTML) + logs (${HANDOFFS_DIR}) + docs.`
           ].join('\n');
         }
@@ -1139,7 +1147,7 @@ const server = http.createServer(async (req, res) => {
           '2) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
           '3) PROIBIDO fazer git push antes de validar sintaxe + auditar o arquivo completo no DeepSeek (deepseek-web.mjs) com nota > 9/10 (até 10 ciclos) e salvar *-deepseek-review.md.',
           '4) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
-          '5) Sempre exiba links clicáveis de download na resposta final.'
+          '5) Na resposta final, SEMPRE mostre: "## Roteiro e Etapas Executadas" (Handoff, DeepSeek, Execução, Auditoria, GitHub com [OK]), "## Roadmap de Execução" do objetivo e "## Arquivos Gerados" com links clicáveis de download.'
         ].join(' ')
       };
       const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];

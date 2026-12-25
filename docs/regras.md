@@ -45,11 +45,12 @@ Para o Jarvis considerar sua resposta aprovada (**nota >= 9/10**), cumpra todos 
 3. **Verificação pós-execução obrigatória:** inclua ao final um comando de teste/checagem que comprove objetivamente que o resultado funciona.
 4. **Autoavaliação explícita:** informe `Nota de Confiança: X/10` justificando os critérios acima; só entregue quando `>= 9/10`.
 
-### Estrutura Esperada da Resposta
-- `## Roadmap de Execução (Etapas Fragmentadas)` *(3 a 6 etapas pequenas, independentes e verificáveis)*
-- `## Plano Objetivo`
-- `## Comandos PowerShell`
-- `## Verificação`
+### Estrutura Esperada da Resposta (e da Entrega Final ao Usuário)
+Toda resposta final ao usuário deve conter, além da resposta principal:
+1. **`## Roteiro e Etapas Executadas`** (mostrando o status real de cada etapa do pipeline: Interpretação/Handoff + Skills -> Envio ao DeepSeek -> Execução/Failover -> Sintaxe/Auditoria -> GitHub).
+2. **`## Roadmap de Execução`** (as 3 a 6 etapas fragmentadas do objetivo com status `[OK]`, `[EM ANDAMENTO]` ou `[PENDENTE]`).
+3. **`## Arquivos Gerados e Downloads`** (todos os `.md` de handoff/plano/review e arquivos do projeto com links clicáveis `/dl` e GitHub).
+- Na resposta técnica do DeepSeek: `## Roadmap de Execução (Etapas Fragmentadas)`, `## Plano Objetivo`, `## Comandos PowerShell`, `## Verificação`, `## Nota de Confiança`, `## Aprendizados para regras.md`.
 - `## Nota de Confiança` (`X/10` + justificativa)
 - `## Aprendizados para regras.md` *(opcional: se identificar uma nova regra útil do ambiente ou prevenção de erro, liste 1-2 bullets curtos para auto-alimentar este arquivo)*
 
