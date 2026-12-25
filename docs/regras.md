@@ -4,7 +4,8 @@
 
 ## 1. Onde e Como Está Executando
 - **Host:** `<HOSTNAME>` (Windows, usuário `<WINDOWS_USER>`, shell padrão PowerShell 7.7.1 `pwsh.exe`).
-- **Workspace principal:** `C:\ai-server\workspaces\ia-first`
+- **Workspace principal (Sandbox):** `C:\ai-server\workspaces\ia-first`
+- **Pasta padrão para novos projetos/repositórios:** `C:\ai-server\workspaces\ia-first\projects\<repo>` *(obrigatório manter dentro de `ia-first` para que `write`/`edit` funcionem sem bloqueio de sandbox no modo Revisão automática)*
 - **Pasta de logs/handoffs:** `C:\ai-server\logs\handoffs\`
 - **Fluxo de execução:**
   1. O **Jarvis Orchestrator** (`127.0.0.1:7756`) recebe o pedido humano, remove metadados internos do OpenClaw e grava `<ts>-handoff.md`.

@@ -973,7 +973,9 @@ const server = http.createServer(async (req, res) => {
           const matches = String(ctxText || '').match(/[A-Za-z0-9_.\-\\/:]+\.(?:html|css|js|mjs|ts|py|ps1|json|md|txt)\b/gi) || [];
           for (const rawM of matches) {
             if (/secrets|\.env|\.key|credentials|handoff|deepseek-plan|exec-log/i.test(rawM)) continue;
-            const candidate = path.isAbsolute(rawM) ? rawM : path.join(wsRoot, path.basename(rawM));
+            const candidate = path.isAbsolute(rawM)
+              ? rawM
+              : (fs.existsSync(path.join(wsRoot, rawM)) ? path.join(wsRoot, rawM) : path.join(wsRoot, path.basename(rawM)));
             const resolved = path.resolve(candidate);
             if (!resolved.toLowerCase().startsWith(wsRoot.toLowerCase())) continue;
             if (fs.existsSync(resolved) && fs.statSync(resolved).isFile() && fs.statSync(resolved).size <= 1500000) {
@@ -1040,7 +1042,7 @@ const server = http.createServer(async (req, res) => {
             '',
             dsPlan.slice(0, 12000),
             '',
-            `INSTRUCAO DE EXECUCAO CIRURGICA POR ETAPAS: Interprete o plano/raciocinio do DeepSeek (mesmo se parcial) e avance por etapas. Ao modificar arquivos existentes, faca substituicoes cirurgicas localizadas nos trechos necessarios (nao espere o arquivo inteiro reescrito nem reescreva tudo do zero). Leia ${workspacePlanPath} se precisar ver o restante.`,
+            `INSTRUCAO DE EXECUCAO CIRURGICA POR ETAPAS: Interprete o plano/raciocinio do DeepSeek (mesmo se parcial) e avance por etapas. Crie/clone novos projetos sempre dentro de C:\\ai-server\\workspaces\\ia-first\\projects\\<repo> (evita bloqueio de sandbox em write/edit). Ao modificar arquivos existentes, faca substituicoes cirurgicas localizadas nos trechos necessarios. Leia ${workspacePlanPath} se precisar ver o restante.`,
             `EXIBICAO OBRIGATORIA DE DOWNLOAD NA CONVERSA: Sempre que citar, criar ou alterar qualquer arquivo na resposta ao usuario, inclua obrigatoriamente links clicaveis de download: [Baixar <nome>](url) usando os links de [LINKS DE DOWNLOAD NA CONVERSA] acima E, quando publicado no GitHub, o link de download do GitHub (https://raw.githubusercontent.com/<GITHUB_USER>/<repo>/main/<arquivo> ou blob/main/<arquivo>).`,
             `REGRA OBRIGATORIA DE AUDITORIA PRE-ENTREGA (SINTAXE + ARQUIVO COMPLETO + ATE 10 CICLOS, ACEITE > 9/10): Antes de responder que esta pronto: (1) verifique erros de sintaxe (node --check / py_compile / validacao HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) envie o ARQUIVO COMPLETO ja editado para auditoria no DeepSeek: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_COMPLETO_EDITADO> "Audite o arquivo completo editado contra o objetivo '${cleanObjective.slice(0, 180)}' e regras.md buscando nota 10/10. Aponte qualquer bug ou melhoria e de uma nota de 0 a 10. So aprove se > 9/10." Salve em ${HANDOFFS_DIR}\\${tsTag}-${convSlug}-deepseek-review.md; (3) se a nota for <= 9/10 ou houver melhorias sugeridas, aplique-as cirurgicamente, revalide sintaxe e repita a auditoria — limitado a no maximo 10 ciclos. Apos nota > 9/10, publique em repositorio GitHub PUBLICO (--public) com link externo (GitHub Pages se HTML) + logs (${HANDOFFS_DIR}) + docs.`
           ].join('\n');
