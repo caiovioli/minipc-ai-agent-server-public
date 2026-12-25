@@ -133,12 +133,13 @@ function recordTelemetry(node, provider, modelId, evalCount, evalNs, genTps, tot
   }
 }
 
-// Auto Model Router (>= 10 t/s, hardware-safe, zero Mini-PC CPU)
+// Auto Model Router (>= 15 t/s, VRAM/RAM-safe, zero Mini-PC CPU)
 const PREFERRED_MODELS = {
   'ollama-avell': {
     code: ['qwen2.5-coder:3b', 'qwen2.5-coder:1.5b', 'qwen2.5:1.5b'],
-    reasoning: ['exaone-deep:2.4b', 'deepseek-r1:1.5b', 'nemotron-mini:4b'],
-    general: ['qwen2.5:1.5b', 'llama3.2:3b', 'gemma3:1b', 'llama3.2:1b']
+    reasoning: ['exaone-deep:2.4b', 'deepseek-r1:1.5b', 'lfm2.5-thinking:1.2b'],
+    orchestration: ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b', 'lfm2.5-thinking:1.2b'],
+    general: ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b', 'gemma3:1b']
   },
   'ollama-2060': {
     code: ['nemotron-3-nano:4b', 'qwen3.5:4b'],
@@ -862,26 +863,78 @@ const server = http.createServer(async (req, res) => {
       const gpuWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider IN ('ollama-avell','ollama-2060') ORDER BY COALESCE(last_tps, 0) DESC").all();
       const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
       const nonSysMsgs = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer').slice(-6);
-      const compactMsgs = [...extraMsgs, ...sysMsgs, ...nonSysMsgs];
-      const tierByProvider = {
-        'ollama-2060': ['qwen3.5:4b', 'nemotron-3-nano:4b'],
-        'ollama-avell': ['qwen2.5-coder:3b', 'qwen2.5-coder:1.5b', 'qwen2.5:1.5b']
+      let compactMsgs = [...extraMsgs, ...sysMsgs, ...nonSysMsgs];
+      const detectAvellRole = () => {
+        if (/html|css|js|python|powershell|script|codigo|code|bug|fix|landing|app|api|github|arquivo/i.test(cleanObjective)) return 'code';
+        if (/analis|planej|arquitet|raciocin|compar|por que|why|auditor/i.test(cleanObjective)) return 'reasoning';
+        return 'orchestration';
       };
+
       for (const gw of gpuWorkers) {
-        const candidates = tierByProvider[gw.provider] || [gw.current_model || 'qwen2.5-coder:3b'];
-        for (const gwModel of candidates) {
-          try {
-            const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
-              signal: AbortSignal.timeout(90000)
-            });
-            if (gRes.ok) {
-              logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}, keep_alive=0, meta>=15t/s) após indisponibilidade da nuvem.`);
-              return await pipeUpstream(gRes, gw.node, gw.provider, gwModel);
+        if (gw.provider === 'ollama-avell') {
+          const avellRole = detectAvellRole();
+          // Etapa 1 sequencial (Raciocinio -> descarrega VRAM) se ainda nao houver plano DeepSeek no turno inicial
+          if (!deepseekNotice && lastMsg?.role === 'user' && (avellRole === 'code' || avellRole === 'reasoning')) {
+            for (const rModel of PREFERRED_MODELS['ollama-avell'].reasoning) {
+              try {
+                const rRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    model: rModel,
+                    stream: false,
+                    keep_alive: 0,
+                    max_tokens: 450,
+                    messages: [
+                      { role: 'system', content: 'Voce e o estagio de raciocinio da Avell. Gere apenas um plano objetivo em etapas curtas (sem tool_calls).' },
+                      { role: 'user', content: cleanObjective }
+                    ]
+                  }),
+                  signal: AbortSignal.timeout(35000)
+                });
+                if (rRes.ok) {
+                  const rJson = await rRes.json().catch(() => null);
+                  const rTxt = rJson?.choices?.[0]?.message?.content?.trim();
+                  if (rTxt) {
+                    compactMsgs = [{ role: 'system', content: `[AVELL ETAPA 1 - RACIOCINIO (${rModel})]:\n${rTxt.slice(0, 2000)}` }, ...compactMsgs];
+                    logEvent('', '', 'info', `Avell etapa 1 (reasoning=${rModel}, keep_alive=0) concluida antes do estagio ${avellRole}.`);
+                    break;
+                  }
+                }
+              } catch {}
             }
-          } catch {}
+          }
+          const candidates = PREFERRED_MODELS['ollama-avell'][avellRole] || PREFERRED_MODELS['ollama-avell'].orchestration;
+          for (const gwModel of candidates) {
+            try {
+              const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
+                signal: AbortSignal.timeout(90000)
+              });
+              if (gRes.ok) {
+                logEvent('', '', 'info', `Failover tool_calls sequencial para ${gw.worker_id} (${gw.provider}/${gwModel}, papel=${avellRole}, keep_alive=0).`);
+                return await pipeUpstream(gRes, gw.node, gw.provider, gwModel);
+              }
+            } catch {}
+          }
+        } else {
+          const candidates = ['qwen3.5:4b', 'nemotron-3-nano:4b'];
+          for (const gwModel of candidates) {
+            try {
+              const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
+                signal: AbortSignal.timeout(90000)
+              });
+              if (gRes.ok) {
+                logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}, keep_alive=0, meta>=15t/s) após indisponibilidade da nuvem.`);
+                return await pipeUpstream(gRes, gw.node, gw.provider, gwModel);
+              }
+            } catch {}
+          }
         }
       }
       if (!res.headersSent) { res.writeHead(503); return res.end(JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponíveis no momento' } })); }

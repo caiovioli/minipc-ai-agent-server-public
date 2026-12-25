@@ -25,7 +25,12 @@
 - **Ollama local suspenso:** NUNCA iniciar, consultar ou testar `127.0.0.1:11434`.
 - **Segredos protegidos:** NUNCA ler, imprimir ou enviar para repositórios/chats o conteúdo de `C:\ai-server\secrets\.env` ou `~/.ssh/`.
 - **Timeouts:** nenhum comando individual deve ultrapassar 300s (preferir `<= 120s`).
-- **Fallback GPU (RAM/VRAM + >= 15 t/s):** usar sempre o modelo mais inteligente que caiba na VRAM/RAM do nó sem spill e mantenha `>= 15 t/s`, sempre com `keep_alive: 0` (`ollama-2060`: `qwen3.5:4b` -> `nemotron-3-nano:4b`; `ollama-avell`: `qwen2.5-coder:3b` [1.8 GiB, 45.9 t/s] -> `qwen2.5-coder:1.5b` -> `qwen2.5:1.5b` [0.92 GiB, 59.65 t/s]).
+- **Fallback GPU (RAM/VRAM + >= 15 t/s):** usar sempre o modelo mais inteligente que caiba na VRAM/RAM do nó sem spill e mantenha `>= 15 t/s`, sempre com `keep_alive: 0` e **execução sequencial por papel** (1 modelo por vez na VRAM):
+  - `ollama-avell` (sequencial por etapas):
+    - **Raciocínio:** `exaone-deep:2.4b` (`64.99 t/s`) -> `deepseek-r1:1.5b` (`78.34 t/s`) -> `lfm2.5-thinking:1.2b` (`130.23 t/s`)
+    - **Coding/Tools:** `qwen2.5-coder:3b` (`45.90 t/s`) -> `qwen2.5-coder:1.5b` (`61.54 t/s`) -> `qwen2.5:1.5b` (`59.65 t/s`)
+    - **Orquestração:** `qwen2.5:1.5b` (`59.65 t/s`) -> `qwen2.5-coder:1.5b` -> `lfm2.5-thinking:1.2b`
+  - `ollama-2060`: `qwen3.5:4b` -> `nemotron-3-nano:4b` (`79.18 t/s`)
 - **Encoding:** sempre gravar arquivos `.md`, `.html`, `.py`, `.json` em UTF-8 explícito no PowerShell (`-Encoding utf8`).
 
 ## 4. Como Responder (Formato e Rubrica Nota >= 9/10)
