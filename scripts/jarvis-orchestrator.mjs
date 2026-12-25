@@ -747,44 +747,45 @@ const server = http.createServer(async (req, res) => {
       return lines.join('\n').slice(-6500);
     };
 
-    const compactWithHermes = async (rawText, purpose = 'compactacao de contexto') => {
+    const compactWithHermes = async (messagesOrText, purpose = 'compactacao de contexto') => {
       const HERMES_PY = 'C:\\ai-server\\hermes\\.venv\\Scripts\\python.exe';
-      if (!fs.existsSync(HERMES_PY)) return '';
-      const snippet = String(rawText || '').slice(-14000);
-      if (snippet.length < 1500) return '';
-      const hPrompt = [
-        `Tarefa (${purpose}): compacte o historico/contexto abaixo em no maximo 2200 caracteres em portugues.`,
-        'Preserve obrigatoriamente: objetivo atual, arquivos criados/editados (caminhos exatos), erros recentes, decisoes tomadas e o que falta fazer.',
-        'Responda apenas com o resumo compactado em bullets objetivos.',
-        '',
-        snippet
-      ].join('\n');
-      const attempts = [
-        { baseUrl: 'http://127.0.0.1:4000/v1', model: 'fast', key: FREELM_KEY || 'freelm' },
-        { baseUrl: 'http://127.0.0.1:11435/v1', model: 'qwen2.5:1.5b', key: 'ollama-avell' }
-      ];
-      for (const att of attempts) {
-        try {
-          const { stdout } = await execFileAsync(
-            HERMES_PY,
-            ['-m', 'hermes_cli.main', 'chat', '-q', hPrompt, '--oneshot', '-Q', '-m', att.model, '--provider', 'custom', '--base-url', att.baseUrl, '--in', 'C:\\ai-server\\workspaces\\ia-first'],
-            { timeout: 22000, maxBuffer: 1024 * 1024, env: { ...process.env, OPENAI_API_KEY: att.key, HERMES_API_TIMEOUT: '20' } }
-          );
-          const out = String(stdout || '').trim();
-          if (out && out.length > 60) {
-            logEvent('', '', 'info', `Hermes compactou contexto (${purpose}) via ${att.model} (${snippet.length} -> ${out.length} chars).`);
-            return out.slice(0, 2600);
-          }
-        } catch {}
-      }
-      return '';
+      const HERMES_SCRIPT = 'C:\\ai-server\\scripts\\hermes-compact.py';
+      if (!fs.existsSync(HERMES_PY) || !fs.existsSync(HERMES_SCRIPT)) return null;
+      const msgList = Array.isArray(messagesOrText)
+        ? messagesOrText
+        : [{ role: 'user', content: String(messagesOrText || '').slice(-14000) }];
+      const payload = JSON.stringify({ messages: msgList, focus: purpose, protect_last_n: 2 });
+      try {
+        const { spawnSync } = await import('node:child_process');
+        // Async exec via stdin pipe using node child_process.spawn
+        const { spawn } = await import('node:child_process');
+        const outStr = await new Promise((resolve, reject) => {
+          const proc = spawn(HERMES_PY, [HERMES_SCRIPT], { stdio: ['pipe', 'pipe', 'pipe'] });
+          let out = '', err = '';
+          const timer = setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} reject(new Error('Hermes timeout')); }, 25000);
+          proc.stdout.on('data', d => { out += d; });
+          proc.stderr.on('data', d => { err += d; });
+          proc.on('close', code => { clearTimeout(timer); code === 0 ? resolve(out) : reject(new Error(err || `exit ${code}`)); });
+          proc.stdin.write(payload);
+          proc.stdin.end();
+        });
+        const parsed = JSON.parse(String(outStr || '[]'));
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          logEvent('', '', 'info', `Hermes ContextCompressor (${purpose}) compactou ${msgList.length} -> ${parsed.length} msgs.`);
+          return parsed;
+        }
+      } catch {}
+      return null;
     };
 
     const synthesizeSmartHandoff = async (latestMsg, transcript) => {
       let effectiveTranscript = transcript;
       if (transcript && transcript.length > 3500) {
-        const hermesCompacted = await compactWithHermes(transcript, 'handoff OpenClaw -> DeepSeek');
-        if (hermesCompacted) effectiveTranscript = hermesCompacted;
+        const chunkMsgs = transcript.split('\n').filter(Boolean).map(l => ({ role: 'user', content: l }));
+        const hermesMsgs = await compactWithHermes(chunkMsgs, 'handoff OpenClaw -> DeepSeek');
+        if (hermesMsgs && hermesMsgs.length > 0) {
+          effectiveTranscript = hermesMsgs.map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')).join('\n');
+        }
       }
       const synthSystem = [
         'Você é o Preparador de Handoff do Jarvis.',
@@ -997,11 +998,10 @@ const server = http.createServer(async (req, res) => {
       const allNonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
       let nonSysMsgs = allNonSys.slice(-4);
       const totalChars = [...extraMsgs, ...sysMsgs, ...allNonSys].reduce((acc, m) => acc + (typeof m?.content === 'string' ? m.content.length : JSON.stringify(m?.content || '').length), 0);
-      if (totalChars > 9500 && allNonSys.length > 2) {
-        const olderText = allNonSys.slice(0, -2).map(m => `[${m.role}]: ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')}`).join('\n');
-        const hermesSummary = await compactWithHermes(olderText, 'failover GPU 16k');
-        if (hermesSummary) {
-          nonSysMsgs = [{ role: 'system', content: `[HERMES RESUMO COMPACTADO DO HISTORICO]:\n${hermesSummary}` }, ...allNonSys.slice(-2)];
+      if (totalChars > 9500 && allNonSys.length > 3) {
+        const hermesMsgs = await compactWithHermes(allNonSys, 'failover GPU 16k');
+        if (hermesMsgs && hermesMsgs.length > 0) {
+          nonSysMsgs = hermesMsgs.slice(-6);
         }
       }
       const compactForGpu16k = (arr) => {
