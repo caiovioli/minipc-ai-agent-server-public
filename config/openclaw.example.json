@@ -1,4 +1,4 @@
-﻿{
+{
     "agents":  {
                    "defaults":  {
                                     "workspace":  "C:\\ai-server\\workspaces\\ia-first",
@@ -13,7 +13,7 @@
                                     "maxConcurrent":  2,
                                     "subagents":  {
                                                       "maxConcurrent":  2,
-                                                      "model":  "jarvis/auto"
+                                                      "model":  "freelm/fast"
                                                   },
                                     "bootstrapMaxChars":  4000,
                                     "bootstrapTotalMaxChars":  8000,
@@ -64,7 +64,7 @@
                                                     "enabled":  false
                                                 },
                                     "browser":  {
-                                                    "enabled":  false
+                                                    "enabled":  true
                                                 },
                                     "canvas":  {
                                                    "enabled":  false
@@ -279,7 +279,7 @@
                                                    "C:\\Program Files\\GitHub CLI",
                                                    "C:\\Program Files\\Tailscale"
                                                ],
-                               "strictInlineEval":  true
+                               "strictInlineEval":  false
                            },
                   "elevated":  {
                                    "enabled":  false
@@ -688,7 +688,7 @@
                                                     "models":  [
                                                                    {
                                                                        "id":  "auto",
-                                                                       "name":  "[JARVIS] Orquestrador Multi-NÃƒÆ’Ã‚Â³ (PadrÃƒÆ’Ã‚Â£o)",
+                                                                       "name":  "[JARVIS] Orquestrador Multi-No (Padrao)",
                                                                        "contextWindow":  131072,
                                                                        "maxTokens":  8192,
                                                                        "reasoning":  false,
