@@ -788,6 +788,8 @@ const server = http.createServer(async (req, res) => {
     const cleanObjective = extractHumanObjective(lastUserRaw);
     const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime/i.test(lastUserRaw.slice(0, 500));
     let deepseekNotice = '';
+    let realPipelineLines = [];
+    let realDownloadLinks = [];
 
     const toSlug = (txt) => String(txt || '')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -1060,11 +1062,13 @@ const server = http.createServer(async (req, res) => {
           })
           .filter(Boolean);
         const dsEmoji = dsPlan.startsWith('[DEEPSEEK_PARCIAL') ? '🟡' : '🟢';
-        const pipelineChecklist = [
+        realDownloadLinks = dlLinks;
+        realPipelineLines = [
           `- 🟢 **Etapa 1 — Interpretação + Histórico + Skills (${convSlug})** | IA: \`${synthRes?.modelUsed || 'local'}\` | Tempo: **${synthRes?.durationSec || '0.1'}s** -> [Baixar ${path.basename(handoffPath)}](${makeDownloadUrl(handoffPath)})`,
           `- ${dsEmoji} **Etapa 2 — Planejamento DeepSeek Web (DeepThink + Pesquisa)** | IA: \`DeepSeek Web (R1+Search)\` | Tempo: **${dsSec}s** -> [Baixar ${path.basename(planPath)}](${makeDownloadUrl(planPath)})`,
           ...(downloadedFiles.length ? [`- 🔵 **Etapa 2b — Download de Arquivos do DeepSeek (${downloadedFiles.length})** | Arquivos prontos em \`.jarvis-downloads/\``] : [])
-        ].join('\n');
+        ];
+        const pipelineChecklist = realPipelineLines.join('\n');
         if (dsPlan) {
           deepseekNotice = [
             `[REGRAS]: ${REGRAS_PATH}`,
@@ -1173,9 +1177,46 @@ const server = http.createServer(async (req, res) => {
           return res.end();
         }
         const reader = upRes.body.getReader();
+        const decoder = new TextDecoder();
+        let sawTextContent = false;
+        let sawToolCalls = false;
+        let textAcc = '';
+        let injected = false;
+        const buildMandatoryRoadmapBlock = () => {
+          const execSec = ((Date.now() - startedTools) / 1000).toFixed(1);
+          const steps = [
+            ...(realPipelineLines.length ? realPipelineLines : [`- 🔵 **Etapa 1 — Contexto da Sessão (${convSlug})** | IA: \`jarvis/auto\` | Tempo: **0.1s**`]),
+            `- 🟢 **Etapa 3 — Execução / Resposta Final** | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**`
+          ].join('\n');
+          const dls = realDownloadLinks.length ? `\n\n## 📦 Arquivos Gerados e Downloads\n- ${realDownloadLinks.join('\n- ')}` : '';
+          return `\n\n---\n\n## 🗺️ Roteiro e Etapas Executadas\n${steps}\n\n## 🚀 Roadmap de Execução\n- 🟢 **Passo 1 — Interpretação e Contexto** | IA: \`${provName}/${modelName}\`\n- 🟢 **Passo 2 — Execução / Desenvolvimento** | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**\n- 🔵 **Passo 3 — Verificação & Entrega** | IA: \`jarvis/auto\`${dls}\n`;
+        };
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
+          const chunkStr = decoder.decode(value, { stream: true });
+          if (stream && chunkStr.includes('data:')) {
+            if (chunkStr.includes('"tool_calls"')) sawToolCalls = true;
+            for (const line of chunkStr.split('\n')) {
+              if (line.startsWith('data:') && !line.includes('[DONE]')) {
+                try {
+                  const j = JSON.parse(line.slice(5).trim());
+                  const c = j?.choices?.[0]?.delta?.content;
+                  if (c) { sawTextContent = true; textAcc += c; }
+                } catch {}
+              }
+            }
+            if (!injected && chunkStr.includes('data: [DONE]')) {
+              injected = true;
+              const hasRoadmap = /Roadmap de Execu/i.test(textAcc);
+              if (sawTextContent && !sawToolCalls && !hasRoadmap) {
+                const extraChunk = `data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: buildMandatoryRoadmapBlock() }, finish_reason: null }] })}\n\n`;
+                const idx = chunkStr.indexOf('data: [DONE]');
+                res.write(chunkStr.slice(0, idx) + extraChunk + chunkStr.slice(idx));
+                continue;
+              }
+            }
+          }
           res.write(Buffer.from(value));
         }
         recordTelemetry(nodeName, provName, modelName, 0, 0, null, Date.now() - startedTools, upRes.ok ? 'ok' : `http_${upRes.status}`);
