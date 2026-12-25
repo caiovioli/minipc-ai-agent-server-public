@@ -1224,7 +1224,7 @@ const server = http.createServer(async (req, res) => {
                     keep_alive: 0,
                     max_tokens: 450,
                     messages: [
-                      { role: 'system', content: 'Voce e o estagio de raciocinio da Avell. Gere apenas um plano objetivo em etapas curtas (sem tool_calls).' },
+                      { role: 'system', content: 'Voce e o estagio de raciocinio da Avell. Gere um plano objetivo em etapas curtas (sem tool_calls) incluindo: (1) salvar em C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>; (2) validar sintaxe; (3) rodar auditoria no DeepSeek (deepseek-web.mjs) com o arquivo completo ate nota > 9/10 antes de git push; (4) publicar em repo PUBLICO na branch main com README.md, logs .md e GitHub Pages.' },
                       { role: 'user', content: cleanObjective }
                     ]
                   }),
