@@ -45,11 +45,6 @@
     "plugins":  {
                     "entries":  {
                                     "anthropic":  {
-                                                      "config":  {
-                                                                     "sessionCatalog":  {
-                                                                                            "enabled":  false
-                                                                                        }
-                                                                 },
                                                       "enabled":  false
                                                   },
                                     "codex":  {
@@ -212,8 +207,8 @@
                                  "rateLimit":  {
                                                    "maxAttempts":  5,
                                                    "windowMs":  60000,
-                                                   "lockoutMs":  60000,
-                                                   "exemptLoopback":  false
+                                                   "exemptLoopback":  false,
+                                                   "lockoutMs":  300000
                                                }
                              },
                     "port":  7753,
@@ -283,7 +278,8 @@
                                                    "C:\\Program Files\\Git\\cmd",
                                                    "C:\\Program Files\\GitHub CLI",
                                                    "C:\\Program Files\\Tailscale"
-                                               ]
+                                               ],
+                               "strictInlineEval":  true
                            },
                   "elevated":  {
                                    "enabled":  false
@@ -689,20 +685,36 @@
                                                     "baseUrl":  "http://127.0.0.1:7756/v1",
                                                     "apiKey":  "\u003cREDACTED\u003e",
                                                     "api":  "openai-completions",
-                                                    "models":  {
-                                                                   "id":  "auto",
-                                                                   "name":  "[JARVIS] Orquestrador Multi-NÃ³ (PadrÃ£o)",
-                                                                   "contextWindow":  131072,
-                                                                   "maxTokens":  8192,
-                                                                   "reasoning":  false,
-                                                                   "input":  "text",
-                                                                   "cost":  {
-                                                                                "input":  0,
-                                                                                "output":  0,
-                                                                                "cacheRead":  0,
-                                                                                "cacheWrite":  0
-                                                                            }
-                                                               }
+                                                    "models":  [
+                                                                   {
+                                                                       "id":  "auto",
+                                                                       "name":  "[JARVIS] Orquestrador Multi-NÃƒÆ’Ã‚Â³ (PadrÃƒÆ’Ã‚Â£o)",
+                                                                       "contextWindow":  131072,
+                                                                       "maxTokens":  8192,
+                                                                       "reasoning":  false,
+                                                                       "input":  "text",
+                                                                       "cost":  {
+                                                                                    "input":  0,
+                                                                                    "output":  0,
+                                                                                    "cacheRead":  0,
+                                                                                    "cacheWrite":  0
+                                                                                }
+                                                                   },
+                                                                   {
+                                                                       "id":  "live",
+                                                                       "name":  "[JARVIS-LIVE] Voz Conversacional (R$ 0)",
+                                                                       "contextWindow":  131072,
+                                                                       "maxTokens":  1024,
+                                                                       "reasoning":  false,
+                                                                       "input":  "text",
+                                                                       "cost":  {
+                                                                                    "input":  0,
+                                                                                    "output":  0,
+                                                                                    "cacheRead":  0,
+                                                                                    "cacheWrite":  0
+                                                                                }
+                                                                   }
+                                                               ]
                                                 }
                                  }
                },
@@ -713,5 +725,10 @@
                },
     "talk":  {
                  "agentId":  "main"
-             }
+             },
+    "messages":  {
+                     "queue":  {
+                                   "mode":  "followup"
+                               }
+                 }
 }

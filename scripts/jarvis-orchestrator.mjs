@@ -445,9 +445,37 @@ async function tick() {
 
 setInterval(() => { tick().catch(() => {}); }, 2500);
 
+// Background worker health probe (every 30s, 2s timeout, never touches 11434)
+async function probeWorkers() {
+  const now = new Date().toISOString();
+  const rows = db.prepare('SELECT * FROM jarvis_workers').all();
+  await Promise.all(rows.map(async (w) => {
+    if (w.provider === 'ollama') return;
+    if (w.state === 'busy') return;
+    const probeUrl = w.provider === 'freelm' ? 'http://127.0.0.1:4000/health'
+      : w.provider === 'xiaomi-llm' ? `${w.endpoint}/models`
+      : `${w.endpoint}/api/tags`;
+    try {
+      const r = await fetch(probeUrl, { signal: AbortSignal.timeout(2000) });
+      if (r.ok) {
+        if (w.state === 'cooldown' && w.last_error === 'probe_offline') {
+          db.prepare("UPDATE jarvis_workers SET state='idle', cooldown_until=0, last_error='', last_health_check=? WHERE worker_id=?").run(now, w.worker_id);
+        } else {
+          db.prepare("UPDATE jarvis_workers SET last_health_check=? WHERE worker_id=?").run(now, w.worker_id);
+        }
+        return;
+      }
+    } catch {}
+    db.prepare("UPDATE jarvis_workers SET state='cooldown', cooldown_until=?, last_error='probe_offline', last_health_check=? WHERE worker_id=? AND state!='busy'")
+      .run(Date.now() + 30000, now, w.worker_id);
+  }));
+}
+probeWorkers().catch(() => {});
+setInterval(() => { probeWorkers().catch(() => {}); }, 30000);
+
 async function smartChat(message, onChunk = null, onMeta = null) {
   const grounded = await groundPromptWithWeb(message);
-  const workers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider != 'ollama'").all();
+  const workers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider != 'ollama' ORDER BY COALESCE(last_tps, 0) DESC").all();
   for (const w of workers) {
     try {
       const modelId = await selectModelForWorker(w, 'general');
@@ -634,6 +662,7 @@ const server = http.createServer(async (req, res) => {
 
     // When OpenClaw sends native tool definitions, forward directly to FreeLM (tool-capable) so tool_calls work seamlessly
     if (hasTools) {
+      const startedTools = Date.now();
       try {
         const fRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
           method: 'POST',
@@ -644,15 +673,20 @@ const server = http.createServer(async (req, res) => {
           'Content-Type': fRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
           'Cache-Control': 'no-cache'
         });
-        if (!fRes.body) return res.end();
+        if (!fRes.body) {
+          recordTelemetry('nuvem', 'freelm', 'tools', 0, 0, null, Date.now() - startedTools, fRes.ok ? 'ok' : `http_${fRes.status}`);
+          return res.end();
+        }
         const reader = fRes.body.getReader();
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
           res.write(Buffer.from(value));
         }
+        recordTelemetry('nuvem', 'freelm', 'tools', 0, 0, null, Date.now() - startedTools, fRes.ok ? 'ok' : `http_${fRes.status}`);
         return res.end();
       } catch (e) {
+        recordTelemetry('nuvem', 'freelm', 'tools', 0, 0, null, Date.now() - startedTools, 'error');
         if (!res.headersSent) { res.writeHead(502); return res.end(JSON.stringify({ error: { message: e.message } })); }
         return res.end();
       }

@@ -5,6 +5,7 @@
 ---
 
 ## [2026-12-25] — Expansão IA-FIRST & Auditoria Operacional
+- Auditoria completa e otimizações aplicadas (docs/AUDIT_AND_OPTIMIZATIONS.md): probe automático de saúde dos workers a cada 30s (probeWorkers) + ordenação por last_tps + telemetria hasTools no jarvis-orchestrator.mjs; endurecimento de openclaw.json (strictInlineEval=true, lockoutMs=300000, limpeza de plugin nthropic); RemoteSigned no PowerShell e limpeza de C:\ai-server\tmp\.
 - Criado modelo **jarvis/live (JARVIS-LIVE)** a custo R$ 0 para conversa por voz curta/humana (scripts/Jarvis-LiveVoice.ps1 + /v1/chat/completions modo live em jarvis-orchestrator.mjs) e instaladas 22 skills (obra/superpowers + DietrichGebert/ponytail) em ~/.openclaw/skills/ e nos workspaces ia-first e jarvis.
 - Instalado Playwright 1.66.1 + Chromium 1260 em C:\ai-server\scripts com suíte de verificação E2E (scripts/test-playwright.mjs).
 - Atualizado OpenClaw para 2026.12.21 (65b513a), removida rota /top (7755), adicionados scripts de auto-atualização (OpenClaw-SelfUpdate.ps1), instalação remota de modelos (Remote-PullModel.ps1, bloqueando Mini-PC local), reconexão automática (Ensure-Reconnection.ps1, Start-AvellTunnel.ps1, MiniPC-AI-Watchdog) e skill skills/self-evolution/SKILL.md.
@@ -25,6 +26,7 @@
 ## [2026-12-16] — Implantação Inicial e Homologação
 - Implantação base no `<HOSTNAME>`: OpenCode `v2.5.1` (`4096`), FreeLM `v0.7.2` (`4000`, `freelm-server.mjs`), OpenClaw `2026.12.13`, Tailscale Unattended e tarefas `MiniPC-AI-*`.
 - Adotado protocolo permanente `TERMINAL-60` (teto rígido de `300s`) e política `R$ 0` em `C:\ProgramData\opencode\opencode.json`.
+
 
 
 
