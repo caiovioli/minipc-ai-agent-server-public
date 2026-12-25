@@ -1087,7 +1087,7 @@ const server = http.createServer(async (req, res) => {
 
         // Fase B (Passo 1/N): continua no mesmo chat DeepSeek pedindo somente os comandos/edicoes do Passo 1
         const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--download-dir', dlDir];
-        dsArgs.push(`Agora execute o PASSO 1/${totalSteps} do Roadmap acima: "${step1Desc}". Indique acoes para tool write/edit ou comandos simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
+        dsArgs.push(`Agora execute o PASSO 1/${totalSteps} do Roadmap acima: "${step1Desc}". Seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, sem textao nem varios blocos pequenos): forneca apenas a acao exata para tool write/edit ou 1 comando simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
         const dsStarted = Date.now();
         const { stdout: dsOut } = await enqueueDeepSeek(() => execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
@@ -1242,7 +1242,7 @@ const server = http.createServer(async (req, res) => {
               } catch {}
               const attachedEdited = [...editedFiles].slice(0, 2);
               for (const ef of attachedEdited) stepArgs.push('--file', ef);
-              stepArgs.push(`Passo ${st.currentStep}/${st.totalSteps} concluido (checkpoint salvo no GitHub). Anexados: log de execucao PS/tool (${path.basename(execLogPath)}) e os arquivos atuais apos edicao (${attachedEdited.map(x => path.basename(x)).join(', ') || 'nenhum'}). Analise o resultado do PS e o estado atual dos arquivos e forneca SOMENTE as acoes/edicoes cirurgicas exatas para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}" (nota >= 9/10).`);
+              stepArgs.push(`Passo ${st.currentStep}/${st.totalSteps} concluido (checkpoint salvo no GitHub). Anexados: log PS/tool (${path.basename(execLogPath)}) e arquivos atuais (${attachedEdited.map(x => path.basename(x)).join(', ') || 'nenhum'}). Para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}", seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, apenas 1-2 acoes write/edit ou comando simples de 1 linha sem $VAR/if/loops/heredoc).`);
               const tSt0 = Date.now();
               const { stdout: stOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }));
               const stSec = ((Date.now() - tSt0) / 1000).toFixed(1);
