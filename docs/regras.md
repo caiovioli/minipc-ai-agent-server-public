@@ -10,7 +10,7 @@
 - **Fluxo de execução:**
   1. O **Jarvis Orchestrator** (`127.0.0.1:7756`) recebe o pedido humano, remove metadados internos do OpenClaw e grava `<ts>-handoff.md`.
   2. O **DeepSeek Web** (`chat.deepseek.com` via `deepseek-web.mjs`) recebe **`regras.md` + `<ts>-handoff.md` + arquivos do projeto mencionados** anexados (upload), e qualquer arquivo/código gerado pelo DeepSeek é baixado automaticamente para `.jarvis-downloads/<ts>/` (`--download-dir`).
-  3. O **Executor Local** (OpenClaw + ferramentas PowerShell/arquivo/GitHub) aplica **edições cirúrgicas por substituição de trechos** (em vez de reescrever arquivos inteiros do zero, evitando truncamento e economizando tokens), salva a saída em `<ts>-exec-log.md` e, se houver falha, reenvia o log ao DeepSeek para gerar `<ts>-deepseek-recovery.md`.
+  3. O **Executor Local** (OpenClaw + ferramentas PowerShell/arquivo/GitHub) **fragmenta o objetivo em um Roadmap de Execução em etapas pequenas (3 a 6 etapas)**, aplica **edições cirúrgicas por substituição de trechos**, salva a saída em `<ts>-<slug>-exec-log.md` e **nunca para diante de erros**: interpreta o que já foi entregue/salvo, consulta `<ts>-<slug>-deepseek-recovery.md` se necessário e prossegue etapa por etapa.
   4. **Ciclo de Auditoria Obrigatória (Meta `10/10`, Aceite `> 9/10`, Máximo `10x`):** antes de entregar qualquer resultado como pronto, o Executor deve rodar **checagem de sintaxe** (`node --check`, `py_compile`, validação HTML/CSS/JS) no arquivo completo já editado e **enviar o arquivo completo editado para auditoria no DeepSeek Web** buscando nota `10/10`. Se o DeepSeek apontar bugs ou sugerir melhorias (ou nota `<= 9/10`), aplicar as melhorias cirurgicamente, revalidar sintaxe e repetir a auditoria — **limitado a no máximo 10 ciclos**.
   5. **Publicação Pública + Branch `main` + Link Externo + Download na Conversa:** **PROIBIDO** fazer `git push` antes de concluir a auditoria `> 9/10` (`*-deepseek-review.md`). Criar repositório GitHub **PÚBLICO** (`gh repo create <repo> --public --confirm`), usar obrigatoriamente a branch **`main`** (`git branch -M main`), incluir código + `README.md` + logs `.md`, ativar GitHub Pages quando houver HTML (`gh api -X POST repos/<GITHUB_USER>/<repo>/pages -f build_type=legacy -f "source[branch]=main" -f "source[path]=/"`) e **sempre** exibir na conversa links clicáveis de download (`https://<TAILSCALE_HOST>.ts.net/dl?...` e GitHub `raw`/`blob`).
 
@@ -46,6 +46,7 @@ Para o Jarvis considerar sua resposta aprovada (**nota >= 9/10**), cumpra todos 
 4. **Autoavaliação explícita:** informe `Nota de Confiança: X/10` justificando os critérios acima; só entregue quando `>= 9/10`.
 
 ### Estrutura Esperada da Resposta
+- `## Roadmap de Execução (Etapas Fragmentadas)` *(3 a 6 etapas pequenas, independentes e verificáveis)*
 - `## Plano Objetivo`
 - `## Comandos PowerShell`
 - `## Verificação`

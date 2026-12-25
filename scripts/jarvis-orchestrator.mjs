@@ -917,6 +917,8 @@ const server = http.createServer(async (req, res) => {
         '(descreva o objetivo completo inferido da conversa)',
         '### O Que Já Foi Feito',
         '(liste arquivos, comandos, decisões e resultados já obtidos)',
+        '### Roadmap de Execução em Etapas Pequenas',
+        '(fragmente o restante do objetivo em 3 a 6 etapas curtas, sequenciais e verificáveis)',
         '### Ponto Atual / Pendências',
         '(onde parou e o que o usuário está pedindo agora)',
         '### Skills Superpowers / Ponytails Aplicáveis',
@@ -1060,7 +1062,7 @@ const server = http.createServer(async (req, res) => {
             '',
             dsPlan.slice(0, 12000),
             '',
-            `INSTRUCAO DE EXECUCAO CIRURGICA POR ETAPAS: Interprete o plano/raciocinio do DeepSeek (mesmo se parcial) e avance por etapas. Crie/clone novos projetos sempre dentro de C:\\ai-server\\workspaces\\ia-first\\projects\\<repo> (evita bloqueio de sandbox em write/edit). Ao modificar arquivos existentes, faca substituicoes cirurgicas localizadas nos trechos necessarios. Leia ${workspacePlanPath} se precisar ver o restante.`,
+            `INSTRUCAO ANTI-PARADA E ROADMAP POR ETAPAS: NAO pare diante de erros ou respostas incompletas. Interprete o que ja foi entregue ate aqui, fragmente o restante em um roadmap de etapas pequenas e avance uma etapa por vez com edicoes cirurgicas localizadas. Crie/clone novos projetos sempre dentro de C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>. Leia ${workspacePlanPath} se precisar ver o restante.`,
             `EXIBICAO OBRIGATORIA DE DOWNLOAD NA CONVERSA: Sempre que citar, criar ou alterar qualquer arquivo na resposta ao usuario, inclua obrigatoriamente links clicaveis de download: [Baixar <nome>](url) usando os links de [LINKS DE DOWNLOAD NA CONVERSA] acima E, quando publicado no GitHub, o link de download do GitHub (https://raw.githubusercontent.com/<GITHUB_USER>/<repo>/main/<arquivo> ou blob/main/<arquivo>).`,
             `REGRA OBRIGATORIA DE AUDITORIA PRE-ENTREGA (SINTAXE + ARQUIVO COMPLETO + ATE 10 CICLOS, ACEITE > 9/10): Antes de responder que esta pronto: (1) verifique erros de sintaxe (node --check / py_compile / validacao HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) envie o ARQUIVO COMPLETO ja editado para auditoria no DeepSeek: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_COMPLETO_EDITADO> "Audite o arquivo completo editado contra o objetivo '${cleanObjective.slice(0, 180)}' e regras.md buscando nota 10/10. Aponte qualquer bug ou melhoria e de uma nota de 0 a 10. So aprove se > 9/10." Salve em ${HANDOFFS_DIR}\\${tsTag}-${convSlug}-deepseek-review.md; (3) se a nota for <= 9/10 ou houver melhorias sugeridas, aplique-as cirurgicamente, revalide sintaxe e repita a auditoria — limitado a no maximo 10 ciclos. Apos nota > 9/10, publique em repositorio GitHub PUBLICO (--public) com link externo (GitHub Pages se HTML) + logs (${HANDOFFS_DIR}) + docs.`
           ].join('\n');
@@ -1099,10 +1101,11 @@ const server = http.createServer(async (req, res) => {
             appendLearningToRegras(`BLOQUEIO: ${firstErrLine.slice(0, 100)} -> CONTORNO: ${contornoLine.replace(/^\s*[-*]\s*/, '').slice(0, 110)}`);
           }
           if (recPlan) {
-            deepseekNotice = `[EXEC LOG]: ${execLogPath}\n[NOVOS PASSOS DEEPSEEK]: ${recPath}\n\n${recPlan.slice(0, 2500)}`;
+            deepseekNotice = `[EXEC LOG]: ${execLogPath}\n[NOVOS PASSOS DEEPSEEK]: ${recPath}\n\n${recPlan.slice(0, 3500)}\n\nGARANTIA ANTI-PARADA: NAO interrompa o trabalho por este erro. Interprete o que ja foi entregue, aplique o contorno acima (ou avance para a proxima etapa viavel do roadmap) e continue ate concluir.`;
           }
         } catch (recErr) {
           logEvent('', '', 'warn', `[DEEPSEEK_RECOVERY_ERROR] ${String(recErr?.message || recErr).slice(0, 180)}`);
+          deepseekNotice = `[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem (ex: python/pwsh dentro de ia-first) e avance para a proxima etapa do roadmap.`;
         }
       }
     }
@@ -1132,10 +1135,11 @@ const server = http.createServer(async (req, res) => {
         role: 'system',
         content: [
           'EXIGÊNCIAS OBRIGATÓRIAS DE AVANÇO E ENTREGA:',
-          '1) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
-          '2) PROIBIDO fazer git push antes de validar sintaxe + auditar o arquivo completo no DeepSeek (deepseek-web.mjs) com nota > 9/10 (até 10 ciclos) e salvar *-deepseek-review.md.',
-          '3) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
-          '4) Sempre exiba links clicáveis de download na resposta final.'
+          '1) NUNCA pare por erros de ferramenta/rede: interprete o que já foi entregue no workspace, fragmente o restante em um roadmap de etapas pequenas (3-6 passos) e contorne o erro avançando etapa por etapa.',
+          '2) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
+          '3) PROIBIDO fazer git push antes de validar sintaxe + auditar o arquivo completo no DeepSeek (deepseek-web.mjs) com nota > 9/10 (até 10 ciclos) e salvar *-deepseek-review.md.',
+          '4) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
+          '5) Sempre exiba links clicáveis de download na resposta final.'
         ].join(' ')
       };
       const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];
