@@ -1,0 +1,22 @@
+﻿# CHANGELOG
+**Última atualização:** 2026-12-25
+**Escopo:** Histórico consolidado de mudanças relevantes no projeto Mini-PC AI Agent Server.
+
+---
+
+## [2026-12-25] — Expansão IA-FIRST & Auditoria Operacional
+- Criados os repositórios `caiovioli/minipc-ai-agent-server-private` e `caiovioli/minipc-ai-agent-server-public` com `IA_FIRST.md` e snapshots sanitizados (`config/openclaw.sanitized.json` / `config/openclaw.example.json`).
+- Expandida documentação técnica em `docs/`: `JARVIS.md`, `COMMAND_CENTER.md`, `AGENTS.md`, `MODELS.md`, `TASKS.md`, `NETWORK.md`, `SECURITY_AUDIT.md`, `BACKUPS.md`, `LOGS.md` e `RUNBOOK.md`.
+- Documentado estado em execução: OpenClaw `2026.12.13` na porta `7753` (TLS), Tailscale Funnel (`/`, `/cc`, `/top`), cron nativo `Memory Dreaming Promotion`, e Ollama local `11434` suspenso.
+
+## [2026-12-17] — Jarvis, `/top`, HTTPS 7753 e Benchmarks Multi-Nó
+- `15ee95c`: Jarvis com `keep_alive=0` sob demanda, streaming SSE, remoção de timeout total rígido e grounding web em tempo real (`web-browse.mjs`).
+- `f54f4f3`: Adicionado orquestrador autônomo multi-nó (`jarvis-orchestrator.mjs`, `jarvis-cli.mjs`) e Jarvis definido como padrão no `/top`.
+- `e0aabab`: Reconstrução do `/top` Command Center e verificação de 27 LLMs não-minipc em `redor.app`.
+- `57b807e`: Benchmark do Xiaomi Redmi Note 12 4G e resultados de 300s no `/top`.
+- Migração do OpenClaw Gateway para HTTPS na porta `7753` com Tailscale Funnel (`OPENCLAW-HTTPS-7753.md`) e suspensão do Ollama local no MINI-PC.
+
+## [2026-12-16] — Implantação Inicial e Homologação
+- Implantação base no `DESKTOP-H99S3IU`: OpenCode `v2.5.1` (`4096`), FreeLM `v0.7.2` (`4000`, `freelm-server.mjs`), OpenClaw `2026.12.13`, Tailscale Unattended e tarefas `MiniPC-AI-*`.
+- Adotado protocolo permanente `TERMINAL-60` (teto rígido de `300s`) e política `R$ 0` em `C:\ProgramData\opencode\opencode.json`.
+

@@ -19,8 +19,9 @@ The server runs an **R$ 0 (zero-cost)** autonomous multi-agent development and o
 | **FreeLM Router** | `v0.7.2` + `scripts/freelm-server.mjs` | `127.0.0.1:4000` (Bearer Auth) | Local OpenAI-compatible (`/v1`) free-tier router (Kilo + OVHcloud) |
 | **Remote GPU Worker 1 (AVELL)** | SSH Tunnel (`-L 127.0.0.1:11435:127.0.0.1:11434`) | `127.0.0.1:11435` | Forwards to notebook GPU Ollama (`ollama-avell`, 16 models) |
 | **Remote GPU Worker 2 (LIAN-LI)** | SSH Tunnel (`127.0.0.1:11436`) | `127.0.0.1:11436` | Forwards to workstation RTX 2060 Ollama (`ollama-2060`) |
-| **Command Center (`/cc`)** | `scripts/command-center-server.mjs` | `127.0.0.1:7754` | Web Command Center UI |
-| **TOP Command Center (`/top`)** | `scripts/top-command-center-server.mjs` | `127.0.0.1:7755` | Rebuilt Command Center + Jarvis default interface |
+| **Command Center (`/cc`)** | `scripts/command-center-server.mjs` | `127.0.0.1:7754` (on-demand) | Web Command Center UI ([docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md)) |
+| **TOP Command Center (`/top`)** | `scripts/top-command-center-server.mjs` | `127.0.0.1:7755` (on-demand) | Rebuilt Command Center + Jarvis UI ([docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md)) |
+| **Jarvis Orchestrator** | `scripts/jarvis-orchestrator.mjs` | `127.0.0.1:7756` (on-demand) | Autonomous multi-node orchestrator ([docs/JARVIS.md](docs/JARVIS.md)) |
 | **Hermes Integration** | `scripts/hermes-task.ps1` | Local CLI / Wrapper | Task delegation & learning integration |
 | **Local Mini-PC Ollama** | `v0.40.22` | `127.0.0.1:11434` | **SUSPENDED / DISABLED** by default to conserve CPU/RAM |
 
@@ -105,12 +106,18 @@ See `config/.env.example` for the template.
 | `MiniPC-AI-AVELL-Tunnel` | `Running` | `ssh.exe -L 127.0.0.1:11435:127.0.0.1:11434 ...` | Persistent SSH tunnel to remote GPU worker |
 | `MiniPC-AI-Ollama` | `Ready` (Suspended) | `Start-Ollama.ps1` | Local CPU Ollama (kept disabled by default) |
 
+### Native OpenClaw Cron (`openclaw cron list`)
+
+| Name | Schedule | Agent | Mode |
+|---|---|---|---|
+| `Memory Dreaming Promotion` (`memory-core:memory-dreaming`) | `0 3 * * *` (exact) | `main` | `isolated` |
+
 ---
 
 ## 7. Repository Contents
 
-- **IA-FIRST Guides:** `IA_FIRST.md`, `AGENTS.md`, `README.md`, `ROADMAP.md`
-- **Docs (`docs/`):** Architecture, installation, security, permissions, providers, HTTPS/7753 + Funnel, multi-agent roadmap, Hermes integration, skills inventory, known errors, and multi-node benchmarks (Mini-PC, LIAN-LI, AVELL, Xiaomi Redmi Note 12).
+- **IA-FIRST Guides:** `IA_FIRST.md`, `AGENTS.md`, `README.md`, `ROADMAP.md`, `CHANGELOG.md`
+- **Operational & Architecture Docs (`docs/`):** [JARVIS.md](docs/JARVIS.md), [COMMAND_CENTER.md](docs/COMMAND_CENTER.md), [AGENTS.md](docs/AGENTS.md), [MODELS.md](docs/MODELS.md), [TASKS.md](docs/TASKS.md), [NETWORK.md](docs/NETWORK.md), [SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md), [BACKUPS.md](docs/BACKUPS.md), [LOGS.md](docs/LOGS.md), [BENCHMARKS.md](docs/BENCHMARKS.md), [RUNBOOK.md](docs/RUNBOOK.md), plus architecture, installation, security, permissions, providers, HTTPS/7753 + Funnel, multi-agent roadmap, Hermes integration, skills inventory, known errors, and multi-node benchmarks.
 - **Scripts (`scripts/`):** PowerShell startup/diagnostic/TLS/Funnel scripts, Node.js Command Center (`/cc`, `/top`), Jarvis Orchestrator, Mission Engine, Telemetry Store, and FreeLM resilient wrapper.
 - **Tools & Skills:** `tools/lianli-ondemand/` (Go), `skills/realtime-web-browser/SKILL.md`.
 - **Sanitized Configs (`config/`):** `openclaw.example.json`, `opencode.json.example`, `.env.example`.
