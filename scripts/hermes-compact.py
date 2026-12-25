@@ -1,4 +1,4 @@
-import json
+﻿import json
 import os
 import sys
 
@@ -74,3 +74,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

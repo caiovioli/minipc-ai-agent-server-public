@@ -46,3 +46,11 @@
   - Removidos modelos que estouraram VRAM/RAM ou deram timeout (
 emotron-mini:4b, 
 emotron-3-nano:4b, qwen3.5:2b, llama3.2:3b, gemma4:e2b).
+
+## 2026-12-25 (Consolidado Final: Hermes, Skills no Handoff, Upload/Download, /dl e Auditoria 10x)
+- **Hermes ContextCompressor (scripts/hermes-compact.py, scripts/hermes-task.ps1)**: compactação inteligente de contexto via módulo gent.context_compressor.ContextCompressor (FreeLM fast -> fallback vell-gpu 11435, nunca 11434), acionada automaticamente em handoffs longos (> 3.500 chars) e antes de failover GPU 16k (> 9.500 chars).
+- **Handoff Contextualizado + Skills (scripts/jarvis-orchestrator.mjs)**: lê todo o histórico da conversa do OpenClaw + catálogo local de skills Superpowers e Ponytails (SKILL.md) antes de consultar o DeepSeek Web, sintetizando objetivo consolidado, progresso e skills aplicáveis.
+- **Upload & Download com DeepSeek (scripts/deepseek-web.mjs)**: upload automático de arquivos reais do workspace mencionados na conversa (--file) e download automático dos arquivos/blocos gerados pelo DeepSeek (--download-dir para .jarvis-downloads/<ts>-<slug>/).
+- **Download Direto na Conversa + GitHub (/dl via Tailscale Funnel)**: endpoint HMAC-SHA256 em http://127.0.0.1:7756/dl exposto em https://<TAILSCALE_HOST>.ts.net/dl, com instrução obrigatória de exibir links [Baixar <nome>] (Mini-PC e GitHub aw/lob) na conversa.
+- **Edições Cirúrgicas + Ciclo de Auditoria 10x (docs/regras.md)**: prioridade para substituições localizadas em vez de reescrever arquivos inteiros, validação prévia de sintaxe, envio do arquivo completo editado para auditoria 10/10 no DeepSeek (aceite > 9/10, máximo 10 ciclos) e publicação em repositório GitHub público.
+- **Nomenclatura Contextualizada por Conversa**: todos os .md de handoff, plano, exec-log, recuperação, auditoria e pasta de download incluem <timestamp>-<slug-da-conversa>.
