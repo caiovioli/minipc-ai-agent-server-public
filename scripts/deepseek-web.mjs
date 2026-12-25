@@ -157,7 +157,8 @@ try {
     beforeDlCount = await page.locator(dlSelector).count().catch(() => 0);
   }
 
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  let globalBestPartial = '';
+  for (let attempt = 1; attempt <= 4; attempt++) {
     const input = page.locator('textarea').first();
     try {
       await input.waitFor({ state: 'visible', timeout: 8000 });
@@ -167,9 +168,10 @@ try {
         console.error('NEEDS_LOGIN: Faça login manualmente em https://chat.deepseek.com na janela do Chromium.');
         process.exit(2);
       }
-      if (attempt < 2) {
+      if (attempt < 4) {
         await startNewChat(page);
         beforeCount = await page.locator(msgSelector).count();
+        beforeDlCount = await page.locator(dlSelector).count().catch(() => 0);
         continue;
       }
       throw new Error('Campo de texto do DeepSeek não encontrado.');
@@ -183,12 +185,13 @@ try {
     await input.fill(fullPrompt);
     await page.keyboard.press('Enter');
 
-    const deadline = Date.now() + 120000;
+    const deadline = Date.now() + 90000;
     let lastText = '';
     let lastAllText = '';
     let bestPartialText = '';
     let stableMs = 0;
     let needRestart = false;
+    let retryClicks = 0;
 
     while (Date.now() < deadline) {
       await page.waitForTimeout(700);
@@ -199,9 +202,15 @@ try {
         process.exit(2);
       }
       if (recovery === 'clicked_retry') {
+        retryClicks++;
         lastText = '';
         lastAllText = '';
         stableMs = 0;
+        if (retryClicks > 4) {
+          needRestart = true;
+          break;
+        }
+        await page.waitForTimeout(1500);
         continue;
       }
       if (recovery === 'hit_limit' || recovery === 'transient_error') {
@@ -225,7 +234,14 @@ try {
             const tailCheck = (await page.locator('body').innerText().catch(() => '')).slice(-600);
             if (/failed to load(?:\s+this)?\s+message|falha ao carregar/i.test(tailCheck)) {
               const r = await inspectAndRecoverPage(page);
-              if (r === 'clicked_retry') { lastText = ''; lastAllText = ''; stableMs = 0; continue; }
+              if (r === 'clicked_retry' && retryClicks < 4) {
+                retryClicks++;
+                lastText = '';
+                lastAllText = '';
+                stableMs = 0;
+                await page.waitForTimeout(1500);
+                continue;
+              }
               needRestart = true;
               break;
             }
@@ -242,22 +258,24 @@ try {
     }
 
     if (lastAllText && lastAllText.length > bestPartialText.length) bestPartialText = lastAllText;
-    if ((needRestart || !lastText) && attempt < 2 && !bestPartialText) {
+    if (bestPartialText.length > globalBestPartial.length) globalBestPartial = bestPartialText;
+
+    if ((needRestart || !lastText) && attempt < 4) {
       await startNewChat(page);
       beforeCount = await page.locator(msgSelector).count();
       beforeDlCount = await page.locator(dlSelector).count().catch(() => 0);
       continue;
     }
-    if (lastText) {
+    if (lastText && !needRestart) {
       const downloaded = await collectDownloads(page, beforeDlCount, downloadDir);
       console.log(lastText);
       if (downloaded.length) console.log(`\n[DEEPSEEK_DOWNLOADS]: ${JSON.stringify(downloaded)}`);
       process.exit(0);
     }
-    if (bestPartialText) {
-      console.log(`[DEEPSEEK_PARCIAL_RACIOCINIO]\n${bestPartialText}`);
-      process.exit(0);
-    }
+  }
+  if (globalBestPartial) {
+    console.log(`[DEEPSEEK_PARCIAL_RACIOCINIO]\n${globalBestPartial}`);
+    process.exit(0);
   }
   throw new Error('Falha ao obter resposta do DeepSeek Web após tentativas de recuperação.');
 } finally {
