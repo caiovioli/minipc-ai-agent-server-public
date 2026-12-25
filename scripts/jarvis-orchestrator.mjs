@@ -893,6 +893,27 @@ const server = http.createServer(async (req, res) => {
       const skillsCtx = getRelevantSkillsContext(cleanObjective);
       const smartSummary = await synthesizeSmartHandoff(cleanObjective, transcript, skillsCtx);
 
+      const findProjectFilesFromContext = (ctxText) => {
+        const wsRoot = 'C:\\ai-server\\workspaces\\ia-first';
+        const picked = [];
+        try {
+          const matches = String(ctxText || '').match(/[A-Za-z0-9_.\-\\/:]+\.(?:html|css|js|mjs|ts|py|ps1|json|md|txt)\b/gi) || [];
+          for (const rawM of matches) {
+            if (/secrets|\.env|\.key|credentials|handoff|deepseek-plan|exec-log/i.test(rawM)) continue;
+            const candidate = path.isAbsolute(rawM) ? rawM : path.join(wsRoot, path.basename(rawM));
+            const resolved = path.resolve(candidate);
+            if (!resolved.toLowerCase().startsWith(wsRoot.toLowerCase())) continue;
+            if (fs.existsSync(resolved) && fs.statSync(resolved).isFile() && fs.statSync(resolved).size <= 1500000) {
+              if (!picked.includes(resolved)) picked.push(resolved);
+              if (picked.length >= 3) break;
+            }
+          }
+        } catch {}
+        return picked;
+      };
+      const projectFiles = findProjectFilesFromContext(`${cleanObjective}\n${transcript}`);
+      const dlDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-downloads', tsTag);
+
       const handoffMd = [
         `# Handoff Contextualizado para DeepSeek — ${new Date().toISOString()}`,
         '',
@@ -901,25 +922,29 @@ const server = http.createServer(async (req, res) => {
         '',
         ...(smartSummary ? ['## Síntese Contextual (Gerada a partir do Histórico + Skills)', smartSummary, ''] : []),
         ...(skillsCtx ? ['## Skills Ativas no OpenClaw (Superpowers & Ponytails)', skillsCtx, ''] : []),
+        ...(projectFiles.length ? ['## Arquivos do Projeto Anexados para Análise', ...projectFiles.map(f => `- \`${f}\``), ''] : []),
         '## Histórico da Conversa no OpenClaw',
         transcript || `- **Usuário:** ${cleanObjective}`,
         '',
         '## Instrução',
-        'Considere TODO o histórico acima, os passos anteriores e as skills Superpowers/Ponytails disponíveis. Siga integralmente as regras, o ambiente, o formato de resposta e a rubrica Nota >= 9/10 descritos no arquivo `regras.md` anexado.'
+        'Considere TODO o histórico acima, os passos anteriores, os arquivos do projeto anexados e as skills Superpowers/Ponytails disponíveis. Siga integralmente as regras, o ambiente, o formato de resposta e a rubrica Nota >= 9/10 descritos no arquivo `regras.md` anexado.'
       ].join('\n');
       fs.writeFileSync(handoffPath, handoffMd, 'utf8');
 
       try {
-        const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
+        const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', '--download-dir', dlDir];
         if (fs.existsSync(REGRAS_PATH)) dsArgs.push('--file', REGRAS_PATH);
-        dsArgs.push('--file', handoffPath, 'Leia regras.md e o handoff .md anexados. Siga a rubrica >= 9/10 de regras.md e forneca os passos objetivos e comandos PowerShell.');
+        dsArgs.push('--file', handoffPath);
+        for (const pf of projectFiles) dsArgs.push('--file', pf);
+        dsArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Siga a rubrica >= 9/10 de regras.md e forneca os passos objetivos e comandos PowerShell.');
         const { stdout: dsOut } = await execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
           dsArgs,
           { timeout: 135000, maxBuffer: 2 * 1024 * 1024 }
         );
         const dsPlan = String(dsOut || '').trim();
-        const planDoc = `# Resposta DeepSeek — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n\n---\n\n${dsPlan}\n`;
+        const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
+        const planDoc = `# Resposta DeepSeek — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
         fs.writeFileSync(planPath, planDoc, 'utf8');
         try { fs.writeFileSync(workspacePlanPath, planDoc, 'utf8'); } catch {}
         extractAndSaveDeepseekLearnings(dsPlan);
@@ -928,6 +953,7 @@ const server = http.createServer(async (req, res) => {
             `[REGRAS]: ${REGRAS_PATH}`,
             `[HANDOFF SALVO]: ${handoffPath}`,
             `[PLANO/RACIOCINIO DEEPSEEK SALVO]: ${planPath} (copia no workspace: ${workspacePlanPath})`,
+            ...(downloadedFiles.length ? [`[ARQUIVOS BAIXADOS DO DEEPSEEK]: ${downloadedFiles.join(', ')}`] : []),
             '',
             dsPlan.slice(0, 12000),
             '',

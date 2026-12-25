@@ -8,7 +8,7 @@
 - **Pasta de logs/handoffs:** `C:\ai-server\logs\handoffs\`
 - **Fluxo de execução:**
   1. O **Jarvis Orchestrator** (`127.0.0.1:7756`) recebe o pedido humano, remove metadados internos do OpenClaw e grava `<ts>-handoff.md`.
-  2. O **DeepSeek Web** (`chat.deepseek.com` via `deepseek-web.mjs`) recebe **`regras.md` + `<ts>-handoff.md`** anexados.
+  2. O **DeepSeek Web** (`chat.deepseek.com` via `deepseek-web.mjs`) recebe **`regras.md` + `<ts>-handoff.md` + arquivos do projeto mencionados** anexados (upload), e qualquer arquivo/código gerado pelo DeepSeek é baixado automaticamente para `.jarvis-downloads/<ts>/` (`--download-dir`).
   3. O **Executor Local** (OpenClaw + ferramentas PowerShell/arquivo/GitHub) executa os passos, salva a saída em `<ts>-exec-log.md` e, se houver falha, reenvia o log ao DeepSeek para gerar `<ts>-deepseek-recovery.md`.
   4. **Auditoria de Qualidade Obrigatória (Meta `10/10`, Aceite `> 9/10`):** antes de entregar qualquer resultado como pronto ao usuário, o Executor deve rodar uma checagem técnica (links `#id`, classes CSS, scripts/JS, encoding UTF-8, testes) e **submeter o projeto/resultado ao DeepSeek Web para auditoria de qualidade buscando nota `10/10`**. Só aceitar o trabalho se a nota retornar **`> 9/10`** (`>= 9.5/10` ou `10/10`); se vier `<= 9/10`, corrigir todos os apontamentos e reauditar.
   5. **Publicação Pública + Link Externo:** publicar o projeto final em repositório GitHub **PÚBLICO** (`--public`) para visualização por link externo (habilitando GitHub Pages em `https://<GITHUB_USER>.github.io/<repo>/` quando houver HTML/site, além do link do repositório `https://github.com/<GITHUB_USER>/<repo>`), junto com relatório, logs `.md` e documentação atualizada.

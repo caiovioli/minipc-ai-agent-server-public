@@ -4,6 +4,7 @@ import path from 'node:path';
 
 const rawArgs = process.argv.slice(2);
 let forceNewChat = false;
+let downloadDir = '';
 const filesToAttach = [];
 const promptParts = [];
 
@@ -13,6 +14,8 @@ for (let i = 0; i < rawArgs.length; i++) {
     forceNewChat = true;
   } else if (a === '--file' && i + 1 < rawArgs.length) {
     filesToAttach.push(rawArgs[++i]);
+  } else if (a === '--download-dir' && i + 1 < rawArgs.length) {
+    downloadDir = rawArgs[++i];
   } else {
     promptParts.push(a);
   }
@@ -106,6 +109,31 @@ async function attachMarkdownFiles(page, filePaths) {
   return inline;
 }
 
+async function collectDownloads(page, beforeDlCount, targetDir) {
+  if (!targetDir) return [];
+  const saved = [];
+  try {
+    fs.mkdirSync(targetDir, { recursive: true });
+    const dlBtns = page.locator('button:has-text("Download"), button:has-text("Baixar"), [role="button"]:has-text("Download"), [role="button"]:has-text("Baixar")');
+    const total = await dlBtns.count().catch(() => 0);
+    for (let idx = Math.max(0, beforeDlCount); idx < total; idx++) {
+      try {
+        const btn = dlBtns.nth(idx);
+        if (!(await btn.isVisible({ timeout: 500 }).catch(() => false))) continue;
+        const [dl] = await Promise.all([
+          page.waitForEvent('download', { timeout: 6000 }),
+          btn.click({ timeout: 2000 })
+        ]);
+        const fname = dl.suggestedFilename() || `deepseek-file-${idx + 1}.txt`;
+        const dest = path.join(targetDir, fname);
+        await dl.saveAs(dest);
+        saved.push(dest);
+      } catch {}
+    }
+  } catch {}
+  return saved;
+}
+
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
 try {
   const ctx = browser.contexts()[0];
@@ -119,11 +147,14 @@ try {
   await page.bringToFront();
 
   const msgSelector = '.ds-markdown';
+  const dlSelector = 'button:has-text("Download"), button:has-text("Baixar"), [role="button"]:has-text("Download"), [role="button"]:has-text("Baixar")';
   let beforeCount = await page.locator(msgSelector).count();
+  let beforeDlCount = await page.locator(dlSelector).count().catch(() => 0);
 
   if (forceNewChat || beforeCount >= 12) {
     await startNewChat(page);
     beforeCount = await page.locator(msgSelector).count();
+    beforeDlCount = await page.locator(dlSelector).count().catch(() => 0);
   }
 
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -191,7 +222,9 @@ try {
         if (txt && txt === lastText && !isGenerating) {
           stableMs += 700;
           if (stableMs >= 2800) {
+            const downloaded = await collectDownloads(page, beforeDlCount, downloadDir);
             console.log(txt);
+            if (downloaded.length) console.log(`\n[DEEPSEEK_DOWNLOADS]: ${JSON.stringify(downloaded)}`);
             process.exit(0);
           }
         } else {
@@ -205,10 +238,13 @@ try {
     if ((needRestart || !lastText) && attempt < 2 && !bestPartialText) {
       await startNewChat(page);
       beforeCount = await page.locator(msgSelector).count();
+      beforeDlCount = await page.locator(dlSelector).count().catch(() => 0);
       continue;
     }
     if (lastText) {
+      const downloaded = await collectDownloads(page, beforeDlCount, downloadDir);
       console.log(lastText);
+      if (downloaded.length) console.log(`\n[DEEPSEEK_DOWNLOADS]: ${JSON.stringify(downloaded)}`);
       process.exit(0);
     }
     if (bestPartialText) {
