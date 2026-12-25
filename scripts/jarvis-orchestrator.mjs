@@ -748,13 +748,13 @@ const server = http.createServer(async (req, res) => {
         fs.writeFileSync(planPath, `# Resposta DeepSeek — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n\n---\n\n${dsPlan}\n`, 'utf8');
         extractAndSaveDeepseekLearnings(dsPlan);
         if (dsPlan) {
-          deepseekNotice = `[REGRAS]: ${REGRAS_PATH}\n[HANDOFF SALVO]: ${handoffPath}\n[PLANO DEEPSEEK SALVO]: ${planPath}\n\n${dsPlan.slice(0, 3500)}\n\nExecute os passos/PS, avalie se o objetivo foi 100% cumprido e, ao concluir, envie os arquivos .md de log (${HANDOFFS_DIR}) e a documentacao atualizada para o repositorio GitHub respectivo.`;
+          deepseekNotice = `[REGRAS]: ${REGRAS_PATH}\n[HANDOFF SALVO]: ${handoffPath}\n[PLANO/RACIOCINIO DEEPSEEK SALVO]: ${planPath}\n\n${dsPlan.slice(0, 3500)}\n\nINSTRUCAO DE EXECUCAO POR ETAPAS: Interprete o plano ou raciocinio do DeepSeek acima (mesmo se parcial/incompleto) e comece imediatamente a desenvolver e executar por etapas concretas. NAO dependa de uma resposta perfeita do DeepSeek para avancar. Ao concluir, envie os arquivos .md de log (${HANDOFFS_DIR}) e a documentacao atualizada para o repositorio GitHub respectivo.`;
         }
       } catch (dsErr) {
         const reason = String(dsErr?.stderr || dsErr?.message || dsErr).replace(/\s+/g, ' ').trim().slice(0, 220);
         fs.writeFileSync(planPath, `# Erro DeepSeek — ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n- **Erro:** ${reason}\n`, 'utf8');
         logEvent('', '', 'warn', `[DEEPSEEK_WEB_ERROR] ${reason}`);
-        deepseekNotice = `[AVISO OBRIGATÓRIO AO USUÁRIO]: A consulta automática ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. Reporte este erro ao usuário.`;
+        deepseekNotice = `[AVISO DEEPSEEK]: A consulta automatica ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. NAO pare por isso: siga ${REGRAS_PATH} e avance o desenvolvimento do objetivo por etapas concretas usando seu proprio raciocinio e ferramentas locais, e reporte o aviso ao final.`;
       }
     }
 

@@ -154,6 +154,8 @@ try {
 
     const deadline = Date.now() + 75000;
     let lastText = '';
+    let lastAllText = '';
+    let bestPartialText = '';
     let stableMs = 0;
     let needRestart = false;
 
@@ -167,10 +169,12 @@ try {
       }
       if (recovery === 'clicked_retry') {
         lastText = '';
+        lastAllText = '';
         stableMs = 0;
         continue;
       }
       if (recovery === 'hit_limit' || recovery === 'transient_error') {
+        if (lastAllText && lastAllText.length > bestPartialText.length) bestPartialText = lastAllText;
         needRestart = true;
         break;
       }
@@ -180,6 +184,9 @@ try {
       if (count > beforeCount) {
         const allTexts = await page.locator(msgSelector).allInnerTexts().catch(() => []);
         const newBlocks = allTexts.slice(beforeCount).map(t => t.trim()).filter(Boolean);
+        const allJoined = newBlocks.join('\n\n').trim();
+        if (allJoined.length > bestPartialText.length) bestPartialText = allJoined;
+        lastAllText = allJoined;
         const txt = (newBlocks.length > 1 ? newBlocks[newBlocks.length - 1] : (newBlocks[0] || '')).trim();
         if (txt && txt === lastText && !isGenerating) {
           stableMs += 700;
@@ -194,13 +201,18 @@ try {
       }
     }
 
-    if ((needRestart || !lastText) && attempt < 2) {
+    if (lastAllText && lastAllText.length > bestPartialText.length) bestPartialText = lastAllText;
+    if ((needRestart || !lastText) && attempt < 2 && !bestPartialText) {
       await startNewChat(page);
       beforeCount = await page.locator(msgSelector).count();
       continue;
     }
     if (lastText) {
       console.log(lastText);
+      process.exit(0);
+    }
+    if (bestPartialText) {
+      console.log(`[DEEPSEEK_PARCIAL_RACIOCINIO]\n${bestPartialText}`);
       process.exit(0);
     }
   }
