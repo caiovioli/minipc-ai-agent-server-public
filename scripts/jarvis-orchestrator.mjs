@@ -754,6 +754,16 @@ const server = http.createServer(async (req, res) => {
         res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: msg }, finish_reason: null }] })}\n\n`);
       } catch {}
     };
+    const renderLiveRoadmap = (steps, doneCount, activeStep, headerNote = '') => {
+      if (!Array.isArray(steps) || !steps.length) return '';
+      const rows = steps.map((s, idx) => {
+        const n = idx + 1;
+        const em = n <= doneCount ? '🟢' : (n === activeStep ? '🟡' : '⚪');
+        const cleanStep = String(s || '').replace(/^[🟢🟡🔵🔴⚪\s]+/, '');
+        return `${em} **${n}.** ${cleanStep}`;
+      });
+      return `\n### 🚀 Roadmap Atualizado (${doneCount}/${steps.length} concluídos)${headerNote ? ` — ${headerNote}` : ''}\n${rows.join('\n')}\n\n`;
+    };
     if (isStreamEarly) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`);
@@ -1067,7 +1077,7 @@ const server = http.createServer(async (req, res) => {
         const rmSteps = parseRoadmapSteps(rmText);
         const totalSteps = rmSteps.length || 1;
         const step1Desc = rmSteps[0] || cleanObjective;
-        emitProgress(`🟢 **Roadmap criado** (${totalSteps} passos, ${rmSec}s) | 🟡 **Passo 1/${totalSteps}** — Consultando DeepSeek Web...\n`);
+        emitProgress(`🟢 **Roadmap criado** (${totalSteps} passos, ${rmSec}s)\n${renderLiveRoadmap(rmSteps.length ? rmSteps : [step1Desc], 0, 1, 'Iniciando Passo 1')}`);
         try {
           fs.writeFileSync(roadmapStatePath, JSON.stringify({
             convSlug, objective: cleanObjective, steps: rmSteps.length ? rmSteps : [cleanObjective],
@@ -1210,7 +1220,7 @@ const server = http.createServer(async (req, res) => {
 
               const nextStep = st.currentStep + 1;
               const nextDesc = st.steps?.[nextStep - 1] || `Etapa ${nextStep}`;
-              emitProgress(`🟢 **Passo ${st.currentStep}/${st.totalSteps} concluído** (checkpoint GitHub) | 🟡 **Passo ${nextStep}/${st.totalSteps}** — Consultando DeepSeek Web...\n`);
+              emitProgress(`🟢 **Passo ${st.currentStep}/${st.totalSteps} concluído** (checkpoint GitHub)\n${renderLiveRoadmap(st.steps || [], st.currentStep, nextStep, `Consultando DeepSeek Passo ${nextStep}/${st.totalSteps}`)}`);
               const stepPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-step-${nextStep}.md`);
               const stepArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
               if (fs.existsSync(REGRAS_PATH)) stepArgs.push('--file', REGRAS_PATH);
@@ -1365,7 +1375,11 @@ const server = http.createServer(async (req, res) => {
                         const revUrl = makeDownloadUrl(revPath);
                         if (revUrl) realDownloadLinks.push(`[Baixar ${path.basename(revPath)}](${revUrl})`);
                         auditLine = `- ${revEmoji} **Auditoria Final DeepSeek (Nota ${scoreVal}/10)** | IA: \`DeepSeek Web (R1+Search)\` | Tempo: **${revSec}s**${revUrl ? ` -> [Baixar parecer](${revUrl})` : ''}`;
-                        if (st) { st.auditDone = true; fs.writeFileSync(rmStateFile, JSON.stringify(st, null, 2), 'utf8'); }
+                        if (st) {
+                          st.auditDone = true;
+                          fs.writeFileSync(rmStateFile, JSON.stringify(st, null, 2), 'utf8');
+                          emitProgress(`🟢 **Auditoria Final concluída** (Nota ${scoreVal}/10, ${revSec}s)\n${renderLiveRoadmap(st.steps || [], st.totalSteps, 0, 'Concluído!')}`);
+                        }
                       } finally { clearInterval(auditKeep); }
                     }
                   }
