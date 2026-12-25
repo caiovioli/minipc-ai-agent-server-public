@@ -1,0 +1,626 @@
+﻿import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { DatabaseSync } from 'node:sqlite';
+import { fetchWebContext } from './web-browse.mjs';
+
+const execFileAsync = promisify(execFile);
+const HOST = '127.0.0.1';
+const PORT = 7756;
+const JARVIS_DB = 'C:\\ai-server\\state\\jarvis.sqlite';
+const TELEMETRY_DB = 'C:\\ai-server\\state\\telemetry.sqlite';
+const OPENCLAW_CFG = 'C:\\Users\\<WINDOWS_USER>\\.openclaw\\openclaw.json';
+const ENV_FILE = 'C:\\ai-server\\secrets\\.env';
+const REPO_DIR = 'C:\\ai-server\\workspaces\\minipc-ai-server';
+const MISSIONS_DIR = path.join(REPO_DIR, 'jarvis', 'missions');
+
+if (!fs.existsSync(MISSIONS_DIR)) fs.mkdirSync(MISSIONS_DIR, { recursive: true });
+
+function loadFreeLMKey() {
+  try {
+    const lines = fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/);
+    for (const l of lines) {
+      const m = l.match(/^FREELM_SERVER_KEY=(.+)$/);
+      if (m) return m[1].trim().replace(/^["']|["']$/g, '');
+    }
+  } catch {}
+  return '';
+}
+const FREELM_KEY = loadFreeLMKey();
+
+const db = new DatabaseSync(JARVIS_DB);
+db.exec(`
+CREATE TABLE IF NOT EXISTS jarvis_missions (
+  mission_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  objective TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'running',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT,
+  github_last_commit TEXT DEFAULT '',
+  final_summary TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS jarvis_tasks (
+  task_id TEXT PRIMARY KEY,
+  mission_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  depends_on_json TEXT NOT NULL DEFAULT '[]',
+  capability TEXT NOT NULL DEFAULT 'general',
+  state TEXT NOT NULL DEFAULT 'pending',
+  assigned_worker TEXT DEFAULT '',
+  assigned_model TEXT DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 999,
+  last_error TEXT DEFAULT '',
+  output_path TEXT DEFAULT '',
+  output_preview TEXT DEFAULT '',
+  gen_tps REAL,
+  elapsed_ms INTEGER,
+  started_at TEXT,
+  finished_at TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jarvis_workers (
+  worker_id TEXT PRIMARY KEY,
+  node TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'idle',
+  current_task_id TEXT DEFAULT '',
+  current_model TEXT DEFAULT '',
+  cooldown_until INTEGER NOT NULL DEFAULT 0,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  last_health_check TEXT DEFAULT '',
+  last_tps REAL,
+  last_error TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS jarvis_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts_iso TEXT NOT NULL,
+  mission_id TEXT DEFAULT '',
+  task_id TEXT DEFAULT '',
+  level TEXT NOT NULL DEFAULT 'info',
+  message TEXT NOT NULL
+);
+`);
+
+const WORKERS = [
+  { worker_id: 'avell-gpu', node: 'avell', provider: 'ollama-avell', endpoint: 'http://127.0.0.1:11435' },
+  { worker_id: 'lianli-rtx2060', node: 'lian-li', provider: 'ollama-2060', endpoint: 'http://127.0.0.1:11436' },
+  { worker_id: 'xiaomi-termux', node: 'xiaomi', provider: 'xiaomi-llm', endpoint: 'http://192.168.31.137:8080/v1' },
+  { worker_id: 'nuvem-1', node: 'nuvem', provider: 'freelm', endpoint: 'http://127.0.0.1:4000/v1' },
+  { worker_id: 'nuvem-2', node: 'nuvem', provider: 'freelm', endpoint: 'http://127.0.0.1:4000/v1' }
+];
+
+for (const w of WORKERS) {
+  db.prepare(`
+    INSERT INTO jarvis_workers (worker_id, node, provider, endpoint, state)
+    VALUES (?, ?, ?, ?, 'idle')
+    ON CONFLICT(worker_id) DO UPDATE SET node=excluded.node, provider=excluded.provider, endpoint=excluded.endpoint, state='idle', current_task_id=''
+  `).run(w.worker_id, w.node, w.provider, w.endpoint);
+}
+
+// Reconcile any tasks left in 'running' from a previous crash/restart
+db.prepare("UPDATE jarvis_tasks SET state='pending', assigned_worker='', updated_at=? WHERE state='running'").run(new Date().toISOString());
+
+function logEvent(missionId, taskId, level, message) {
+  try {
+    db.prepare('INSERT INTO jarvis_events (ts_iso, mission_id, task_id, level, message) VALUES (?, ?, ?, ?, ?)')
+      .run(new Date().toISOString(), missionId || '', taskId || '', level, String(message).slice(0, 500));
+  } catch {}
+}
+
+function recordTelemetry(node, provider, modelId, evalCount, evalNs, genTps, totalMs, status = 'ok') {
+  if (!fs.existsSync(TELEMETRY_DB)) return;
+  let tdb;
+  try {
+    tdb = new DatabaseSync(TELEMETRY_DB);
+    tdb.prepare(`
+      INSERT OR IGNORE INTO inference_events
+      (event_id, ts_iso, node, provider, model_id, digest, measurement_type, context_configured,
+       eval_count, eval_duration_ns, gen_tps, prompt_eval_count, prompt_eval_duration_ns, pp_tps,
+       ttft_ms, total_ms, load_ms, status, low_confidence)
+      VALUES (?, ?, ?, ?, ?, '', 'real_usage', 0, ?, ?, ?, 0, 0, NULL, NULL, ?, NULL, ?, ?)
+    `).run(crypto.randomUUID(), new Date().toISOString(), node, provider, modelId, evalCount || 0, evalNs || 0, genTps, totalMs || 0, status, (evalCount > 0 && evalCount < 16) ? 1 : 0);
+  } catch {} finally {
+    try { tdb?.close(); } catch {}
+  }
+}
+
+// Auto Model Router (>= 10 t/s, hardware-safe, zero Mini-PC CPU)
+const PREFERRED_MODELS = {
+  'ollama-avell': {
+    code: ['qwen2.5-coder:3b', 'qwen2.5-coder:1.5b', 'qwen2.5:1.5b'],
+    reasoning: ['exaone-deep:2.4b', 'deepseek-r1:1.5b', 'nemotron-mini:4b'],
+    general: ['qwen2.5:1.5b', 'llama3.2:3b', 'gemma3:1b', 'llama3.2:1b']
+  },
+  'ollama-2060': {
+    code: ['nemotron-3-nano:4b', 'qwen3.5:4b'],
+    reasoning: ['nemotron-3-nano:4b', 'qwen3.5:4b'],
+    general: ['nemotron-3-nano:4b', 'qwen3.5:4b']
+  },
+  'xiaomi-llm': {
+    code: ['lfm2.5-1.2b'],
+    reasoning: ['lfm2.5-1.2b'],
+    general: ['lfm2.5-1.2b']
+  },
+  'freelm': {
+    code: ['tools', 'auto', 'fast'],
+    reasoning: ['reasoning', 'tools', 'auto'],
+    general: ['tools', 'auto', 'fast']
+  }
+};
+
+async function selectModelForWorker(w, capability = 'general') {
+  if (w.provider === 'ollama') throw new Error('Mini-PC local Ollama is suspended');
+  if (w.provider === 'xiaomi-llm') {
+    try {
+      const r = await fetch(`${w.endpoint}/models`, { signal: AbortSignal.timeout(4000) });
+      if (r.ok) {
+        const d = await r.json();
+        const loaded = d.data?.[0]?.id;
+        if (loaded) return loaded;
+      }
+    } catch {}
+    return 'lfm2.5-1.2b';
+  }
+  const prefs = PREFERRED_MODELS[w.provider]?.[capability] || PREFERRED_MODELS[w.provider]?.general || [];
+  return prefs[0] || 'qwen2.5:1.5b';
+}
+
+async function groundPromptWithWeb(prompt) {
+  const matches = String(prompt || '').match(/(?:https?:\/\/[^\s"'<>]+|\b[a-zA-Z0-9-]+\.(?:app|blog|com|com\.br|org|net|io|dev|ai)\b(?:\/[^\s"'<>]*)?)/gi);
+  if (!matches || matches.length === 0) return prompt;
+  const unique = [...new Set(matches)].slice(0, 2);
+  const snippets = [];
+  for (const u of unique) {
+    try {
+      const ctx = await fetchWebContext(u);
+      if (ctx) snippets.push(ctx);
+    } catch {}
+  }
+  if (!snippets.length) return prompt;
+  return `Contexto web em tempo real (verificado agora):\n${snippets.join('\n\n')}\n\nSolicitaÃ§Ã£o:\n${prompt}`;
+}
+
+async function callWorkerLLM(w, modelId, prompt, { onChunk = null, idleTimeoutMs = 120000 } = {}) {
+  const started = Date.now();
+  const controller = new AbortController();
+  let idleTimer = setTimeout(() => controller.abort(new Error('Idle stream timeout')), idleTimeoutMs);
+  const resetIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(new Error('Idle stream timeout')), idleTimeoutMs);
+  };
+
+  let reply = '';
+  let evalCount = 0, evalNs = 0, genTps = null;
+
+  try {
+    if (w.provider === 'ollama-avell' || w.provider === 'ollama-2060') {
+      const res = await fetch(`${w.endpoint}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: modelId,
+          messages: [{ role: 'user', content: prompt }],
+          stream: true,
+          keep_alive: 0,
+          options: { num_predict: 1024 }
+        }),
+        signal: controller.signal
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        resetIdle();
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let obj;
+          try { obj = JSON.parse(line); } catch { continue; }
+          const delta = obj.message?.content || obj.message?.thinking || obj.message?.reasoning_content || '';
+          if (delta) {
+            reply += delta;
+            if (onChunk) onChunk(delta, reply);
+          }
+          if (obj.done) {
+            evalCount = obj.eval_count || 0;
+            evalNs = obj.eval_duration || 0;
+            if (evalCount > 0 && evalNs > 0) genTps = Number(((evalCount * 1e9) / evalNs).toFixed(2));
+          }
+        }
+      }
+    } else {
+      const headers = { 'Content-Type': 'application/json' };
+      if (w.provider === 'freelm') headers.Authorization = `Bearer ${FREELM_KEY}`;
+      const res = await fetch(`${w.endpoint}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: modelId,
+          messages: [{ role: 'user', content: prompt }],
+          max_tokens: 1024,
+          stream: true
+        }),
+        signal: controller.signal
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        resetIdle();
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (payload === '[DONE]') continue;
+          let obj;
+          try { obj = JSON.parse(payload); } catch { continue; }
+          const deltaObj = obj.choices?.[0]?.delta || {};
+          const delta = deltaObj.content || deltaObj.reasoning_content || deltaObj.reasoning || '';
+          if (delta) {
+            reply += delta;
+            if (onChunk) onChunk(delta, reply);
+          }
+          if (obj.timings?.predicted_per_second) genTps = Number(obj.timings.predicted_per_second.toFixed(2));
+          if (obj.usage?.completion_tokens) evalCount = obj.usage.completion_tokens;
+        }
+      }
+    }
+  } finally {
+    clearTimeout(idleTimer);
+  }
+
+  reply = reply.trim();
+  const elapsedMs = Date.now() - started;
+  if (!reply) throw new Error('Empty reply');
+  recordTelemetry(w.node, w.provider, modelId, evalCount, evalNs, genTps, elapsedMs, 'ok');
+  return { reply, genTps, elapsedMs };
+}
+
+let gitLock = Promise.resolve();
+function syncMissionToGitHub(missionId, commitMsg) {
+  gitLock = gitLock.then(async () => {
+    try {
+      await execFileAsync('git', ['-C', REPO_DIR, 'add', 'jarvis/missions/'], { timeout: 30000 });
+      const { stdout: st } = await execFileAsync('git', ['-C', REPO_DIR, 'status', '--porcelain', 'jarvis/missions/'], { timeout: 15000 });
+      if (!st.trim()) return '';
+      await execFileAsync('git', ['-C', REPO_DIR, 'commit', '-m', commitMsg], { timeout: 30000 });
+      await execFileAsync('git', ['-C', REPO_DIR, 'push', 'origin', 'main'], { timeout: 60000 });
+      const { stdout: sha } = await execFileAsync('git', ['-C', REPO_DIR, 'rev-parse', '--short', 'HEAD'], { timeout: 15000 });
+      const hash = sha.trim();
+      db.prepare('UPDATE jarvis_missions SET github_last_commit=?, updated_at=? WHERE mission_id=?')
+        .run(hash, new Date().toISOString(), missionId);
+      logEvent(missionId, '', 'info', `GitHub synced: ${hash}`);
+      return hash;
+    } catch (e) {
+      logEvent(missionId, '', 'warn', `GitHub sync deferred: ${String(e.message || e).slice(0, 200)}`);
+      return '';
+    }
+  });
+  return gitLock;
+}
+
+function writeMissionArtifacts(missionId) {
+  const m = db.prepare('SELECT * FROM jarvis_missions WHERE mission_id=?').get(missionId);
+  if (!m) return;
+  const tasks = db.prepare('SELECT * FROM jarvis_tasks WHERE mission_id=? ORDER BY seq ASC').all(missionId);
+  const mDir = path.join(MISSIONS_DIR, missionId);
+  const tDir = path.join(mDir, 'tasks');
+  if (!fs.existsSync(tDir)) fs.mkdirSync(tDir, { recursive: true });
+
+  fs.writeFileSync(path.join(mDir, 'state.json'), JSON.stringify({ mission: m, tasks }, null, 2), 'utf8');
+  const md = [
+    `# MissÃ£o Jarvis: ${m.title}`,
+    `- **ID:** \`${m.mission_id}\``,
+    `- **Estado:** \`${m.state}\``,
+    `- **Objetivo:** ${m.objective}`,
+    `- **Ãšltimo Commit GitHub:** \`${m.github_last_commit || 'pendente'}\``,
+    '',
+    '## Subtarefas',
+    '| # | TÃ­tulo | Estado | Worker | Modelo | T/s | Tempo (s) |',
+    '|---:|---|---|---|---|---:|---:|',
+    ...tasks.map(t => `| ${t.seq} | ${t.title} | ${t.state} | ${t.assigned_worker || '-'} | ${t.assigned_model || '-'} | ${t.gen_tps ?? 'N/D'} | ${t.elapsed_ms ? (t.elapsed_ms / 1000).toFixed(1) : '-'} |`),
+    '',
+    m.final_summary ? `## SÃ­ntese Final\n\n${m.final_summary}\n` : ''
+  ].join('\n');
+  fs.writeFileSync(path.join(mDir, 'MISSION.md'), md, 'utf8');
+}
+
+async function runTaskOnWorker(w, task) {
+  const now = new Date().toISOString();
+  let modelId = 'qwen2.5:1.5b';
+  try {
+    modelId = await selectModelForWorker(w, task.capability);
+    db.prepare("UPDATE jarvis_workers SET state='busy', current_task_id=?, current_model=? WHERE worker_id=?")
+      .run(task.task_id, modelId, w.worker_id);
+    db.prepare("UPDATE jarvis_tasks SET state='running', assigned_worker=?, assigned_model=?, attempts=attempts+1, started_at=?, updated_at=? WHERE task_id=?")
+      .run(w.worker_id, `${w.provider}/${modelId}`, now, now, task.task_id);
+
+    // Build context from completed dependencies
+    const deps = JSON.parse(task.depends_on_json || '[]');
+    let depContext = '';
+    if (deps.length > 0) {
+      const depTasks = db.prepare(`SELECT seq, title, output_preview FROM jarvis_tasks WHERE mission_id=? AND task_id IN (${deps.map(() => '?').join(',')})`).all(task.mission_id, ...deps);
+      depContext = '\n\nContexto das subtarefas anteriores:\n' + depTasks.map(d => `### [${d.seq}] ${d.title}\n${d.output_preview}`).join('\n\n');
+    }
+
+    const groundedPrompt = await groundPromptWithWeb(`${task.prompt}${depContext}`);
+    const fullPrompt = `${groundedPrompt}\n\nResponda em portuguÃªs (PT-BR) de forma objetiva e estruturada.`;
+    let lastFlush = Date.now();
+    const { reply, genTps, elapsedMs } = await callWorkerLLM(w, modelId, fullPrompt, {
+      onChunk: (_delta, partial) => {
+        if (Date.now() - lastFlush > 1500) {
+          lastFlush = Date.now();
+          db.prepare('UPDATE jarvis_tasks SET output_preview=?, updated_at=? WHERE task_id=?')
+            .run(partial.slice(0, 1500), new Date().toISOString(), task.task_id);
+        }
+      }
+    });
+
+    const mDir = path.join(MISSIONS_DIR, task.mission_id, 'tasks');
+    if (!fs.existsSync(mDir)) fs.mkdirSync(mDir, { recursive: true });
+    const outFile = path.join(mDir, `${task.seq}-${task.task_id}.md`);
+    fs.writeFileSync(outFile, `# [${task.seq}] ${task.title}\n\n- **Worker:** ${w.worker_id}\n- **Modelo:** ${w.provider}/${modelId}\n- **Velocidade:** ${genTps ?? 'N/D'} t/s\n- **Tempo:** ${(elapsedMs / 1000).toFixed(2)}s\n\n---\n\n${reply}\n`, 'utf8');
+
+    const fin = new Date().toISOString();
+    db.prepare("UPDATE jarvis_tasks SET state='completed', output_path=?, output_preview=?, gen_tps=?, elapsed_ms=?, finished_at=?, updated_at=? WHERE task_id=?")
+      .run(outFile, reply.slice(0, 1500), genTps, elapsedMs, fin, fin, task.task_id);
+    db.prepare("UPDATE jarvis_workers SET state='idle', current_task_id='', consecutive_failures=0, cooldown_until=0, last_tps=?, last_error='', last_health_check=? WHERE worker_id=?")
+      .run(genTps, fin, w.worker_id);
+    logEvent(task.mission_id, task.task_id, 'info', `ConcluÃ­da por ${w.worker_id} (${w.provider}/${modelId}, ${genTps ?? 'N/D'} t/s)`);
+
+    // Check if mission is complete
+    const remaining = db.prepare("SELECT COUNT(*) as c FROM jarvis_tasks WHERE mission_id=? AND state!='completed'").get(task.mission_id).c;
+    if (remaining === 0) {
+      const allT = db.prepare('SELECT seq, title, output_preview FROM jarvis_tasks WHERE mission_id=? ORDER BY seq ASC').all(task.mission_id);
+      const summary = allT.map(x => `### ${x.seq}. ${x.title}\n${x.output_preview.slice(0, 500)}`).join('\n\n');
+      db.prepare("UPDATE jarvis_missions SET state='completed', completed_at=?, updated_at=?, final_summary=? WHERE mission_id=?")
+        .run(fin, fin, summary, task.mission_id);
+      logEvent(task.mission_id, '', 'info', 'MissÃ£o concluÃ­da com sucesso.');
+    }
+    writeMissionArtifacts(task.mission_id);
+    await syncMissionToGitHub(task.mission_id, `jarvis(${task.mission_id}): complete task ${task.seq} via ${w.worker_id}`);
+  } catch (err) {
+    const errMsg = String(err.message || err).slice(0, 300);
+    const wRow = db.prepare('SELECT consecutive_failures FROM jarvis_workers WHERE worker_id=?').get(w.worker_id);
+    const fails = (wRow?.consecutive_failures || 0) + 1;
+    const backoffSec = Math.min(300, 30 * Math.pow(2, fails - 1));
+    const cooldownUntil = Date.now() + backoffSec * 1000;
+    db.prepare("UPDATE jarvis_workers SET state='cooldown', current_task_id='', consecutive_failures=?, cooldown_until=?, last_error=?, last_health_check=? WHERE worker_id=?")
+      .run(fails, cooldownUntil, errMsg, new Date().toISOString(), w.worker_id);
+    db.prepare("UPDATE jarvis_tasks SET state='pending', assigned_worker='', last_error=?, updated_at=? WHERE task_id=?")
+      .run(errMsg, new Date().toISOString(), task.task_id);
+    logEvent(task.mission_id, task.task_id, 'warn', `Falha em ${w.worker_id} (${w.provider}/${modelId}): ${errMsg}. Tarefa devolvida Ã  fila; cooldown ${backoffSec}s.`);
+  }
+}
+
+async function tick() {
+  const nowMs = Date.now();
+  // Release expired cooldowns
+  db.prepare("UPDATE jarvis_workers SET state='idle' WHERE state='cooldown' AND cooldown_until <= ?").run(nowMs);
+
+  const activeMissions = db.prepare("SELECT * FROM jarvis_missions WHERE state IN ('running','waiting_workers') ORDER BY created_at ASC").all();
+  if (!activeMissions.length) return;
+
+  const idleWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle'").all();
+  if (!idleWorkers.length) return;
+
+  // Find ready tasks (pending and all dependencies completed)
+  const readyTasks = [];
+  for (const m of activeMissions) {
+    const tasks = db.prepare('SELECT * FROM jarvis_tasks WHERE mission_id=? ORDER BY seq ASC').all(m.mission_id);
+    const completedIds = new Set(tasks.filter(t => t.state === 'completed').map(t => t.task_id));
+    for (const t of tasks) {
+      if (t.state !== 'pending') continue;
+      const deps = JSON.parse(t.depends_on_json || '[]');
+      if (deps.every(d => completedIds.has(d))) readyTasks.push(t);
+    }
+  }
+
+  for (const w of idleWorkers) {
+    const task = readyTasks.shift();
+    if (!task) break;
+    runTaskOnWorker(w, task); // fire concurrently across distinct workers
+  }
+}
+
+setInterval(() => { tick().catch(() => {}); }, 2500);
+
+async function smartChat(message, onChunk = null, onMeta = null) {
+  const grounded = await groundPromptWithWeb(message);
+  const workers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider != 'ollama'").all();
+  for (const w of workers) {
+    try {
+      const modelId = await selectModelForWorker(w, 'general');
+      if (onMeta) onMeta({ worker: w.worker_id, model: `${w.provider}/${modelId}` });
+      const { reply, genTps, elapsedMs } = await callWorkerLLM(w, modelId, grounded, { onChunk });
+      return { ok: true, worker: w.worker_id, model: `${w.provider}/${modelId}`, gen_tps: genTps, elapsed_ms: elapsedMs, reply };
+    } catch {}
+  }
+  throw new Error('Todos os workers falharam ou estÃ£o em cooldown.');
+}
+
+async function decomposeObjective(title, objective) {
+  const prompt = `VocÃª Ã© o planejador Jarvis. Decomponha o objetivo abaixo em 3 subtarefas objetivas em JSON vÃ¡lido (array de objetos com "title", "prompt", "capability" [general|code|reasoning], "depends_on_seq" [array de nÃºmeros]). Responda APENAS o JSON.\n\nTÃ­tulo: ${title}\nObjetivo: ${objective}`;
+  try {
+    const res = await smartChat(prompt);
+    const match = res.reply.match(/\[[\s\S]*\]/);
+    if (match) {
+      const parsed = JSON.parse(match[0]);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  return [
+    { title: 'AnÃ¡lise e levantamento', prompt: `Analise o objetivo e levante os pontos principais: ${objective}`, capability: 'reasoning', depends_on_seq: [] },
+    { title: 'ExecuÃ§Ã£o tÃ©cnica', prompt: `Execute a entrega principal para: ${objective}`, capability: 'code', depends_on_seq: [] },
+    { title: 'SÃ­ntese final', prompt: `Consolide os resultados anteriores em um relatÃ³rio final claro para: ${objective}`, capability: 'general', depends_on_seq: [1, 2] }
+  ];
+}
+
+async function provisionModel(provider, modelTag) {
+  if (provider === 'ollama' || !['ollama-avell', 'ollama-2060'].includes(provider)) {
+    throw new Error('ProvisÃ£o permitida apenas em ollama-avell ou ollama-2060 (MINI-PC bloqueado).');
+  }
+  const w = WORKERS.find(x => x.provider === provider);
+  const res = await fetch(`${w.endpoint}/api/pull`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: modelTag, stream: false }),
+    signal: AbortSignal.timeout(240000)
+  });
+  if (!res.ok) throw new Error(`Pull HTTP ${res.status}`);
+  return { ok: true, provider, model: modelTag };
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let d = '';
+    req.on('data', c => { d += c; if (d.length > 1e6) reject(new Error('Body too large')); });
+    req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch (e) { reject(e); } });
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url || '/', 'http://127.0.0.1');
+  const p = u.pathname;
+  res.setHeader('Content-Type', 'application/json');
+
+  if (p === '/health' && req.method === 'GET') {
+    return res.end(JSON.stringify({ ok: true, port: PORT, minipc_local_blocked: true }));
+  }
+  if (p === '/workers' && req.method === 'GET') {
+    const workers = db.prepare('SELECT * FROM jarvis_workers').all();
+    return res.end(JSON.stringify({
+      workers,
+      blocked: [{ worker_id: 'mini-pc-cpu', node: 'mini-pc', provider: 'ollama', state: 'SUSPENSO PELO PROPRIETÃRIO' }]
+    }));
+  }
+  if (p === '/missions' && req.method === 'GET') {
+    const missions = db.prepare('SELECT * FROM jarvis_missions ORDER BY created_at DESC LIMIT 30').all();
+    const tasks = db.prepare('SELECT * FROM jarvis_tasks ORDER BY seq ASC').all();
+    return res.end(JSON.stringify({ missions, tasks }));
+  }
+  if (p.startsWith('/missions/') && req.method === 'GET') {
+    const id = p.split('/')[2];
+    const mission = db.prepare('SELECT * FROM jarvis_missions WHERE mission_id=?').get(id);
+    if (!mission) { res.writeHead(404); return res.end(JSON.stringify({ error: 'Not found' })); }
+    const tasks = db.prepare('SELECT * FROM jarvis_tasks WHERE mission_id=? ORDER BY seq ASC').all(id);
+    return res.end(JSON.stringify({ mission, tasks }));
+  }
+  if (p === '/events' && req.method === 'GET') {
+    const events = db.prepare('SELECT * FROM jarvis_events ORDER BY id DESC LIMIT 50').all();
+    return res.end(JSON.stringify(events));
+  }
+  if (p === '/missions' && req.method === 'POST') {
+    const body = await readBody(req).catch(() => ({}));
+    const title = String(body.title || 'MissÃ£o Jarvis').trim();
+    const objective = String(body.objective || title).trim();
+    const missionId = 'j-' + crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+    const rawTasks = Array.isArray(body.tasks) && body.tasks.length > 0 ? body.tasks : await decomposeObjective(title, objective);
+
+    db.prepare("INSERT INTO jarvis_missions (mission_id, title, objective, state, created_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?)")
+      .run(missionId, title, objective, now, now);
+
+    const seqToId = new Map();
+    rawTasks.forEach((t, idx) => {
+      const seq = idx + 1;
+      const tid = `${missionId}-t${seq}`;
+      seqToId.set(seq, tid);
+    });
+    rawTasks.forEach((t, idx) => {
+      const seq = idx + 1;
+      const tid = seqToId.get(seq);
+      const deps = (t.depends_on_seq || []).map(s => seqToId.get(s)).filter(Boolean);
+      db.prepare(`
+        INSERT INTO jarvis_tasks (task_id, mission_id, seq, title, prompt, depends_on_json, capability, state, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+      `).run(tid, missionId, seq, String(t.title || `Tarefa ${seq}`), String(t.prompt || objective), JSON.stringify(deps), String(t.capability || 'general'), now);
+    });
+    logEvent(missionId, '', 'info', `MissÃ£o criada com ${rawTasks.length} subtarefas.`);
+    writeMissionArtifacts(missionId);
+    tick().catch(() => {});
+    return res.end(JSON.stringify({ ok: true, mission_id: missionId, tasks_count: rawTasks.length }));
+  }
+  if (p.endsWith('/action') && p.startsWith('/missions/') && req.method === 'POST') {
+    const id = p.split('/')[2];
+    const body = await readBody(req).catch(() => ({}));
+    const map = { pause: 'paused', resume: 'running', cancel: 'cancelled' };
+    if (!map[body.action]) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Invalid action' })); }
+    db.prepare('UPDATE jarvis_missions SET state=?, updated_at=? WHERE mission_id=?').run(map[body.action], new Date().toISOString(), id);
+    if (body.action === 'resume') tick().catch(() => {});
+    return res.end(JSON.stringify({ ok: true, state: map[body.action] }));
+  }
+  if (p === '/chat/stream' && req.method === 'POST') {
+    const body = await readBody(req).catch(() => ({}));
+    const msg = String(body.message || '').trim();
+    if (!msg) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Empty message' })); }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive'
+    });
+    const send = (ev, data) => res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
+    try {
+      const r = await smartChat(
+        msg,
+        (delta) => send('chunk', { delta }),
+        (meta) => send('meta', meta)
+      );
+      send('done', r);
+    } catch (e) {
+      send('error', { ok: false, error: e.message });
+    }
+    return res.end();
+  }
+  if (p === '/chat' && req.method === 'POST') {
+    const body = await readBody(req).catch(() => ({}));
+    const msg = String(body.message || '').trim();
+    if (!msg) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Empty message' })); }
+    try {
+      const r = await smartChat(msg);
+      return res.end(JSON.stringify(r));
+    } catch (e) {
+      res.writeHead(500);
+      return res.end(JSON.stringify({ ok: false, error: e.message }));
+    }
+  }
+  if (p === '/provision' && req.method === 'POST') {
+    const body = await readBody(req).catch(() => ({}));
+    try {
+      const r = await provisionModel(String(body.provider || ''), String(body.model || ''));
+      return res.end(JSON.stringify(r));
+    } catch (e) {
+      res.writeHead(400);
+      return res.end(JSON.stringify({ ok: false, error: e.message }));
+    }
+  }
+
+  res.writeHead(404);
+  res.end(JSON.stringify({ error: 'Not Found' }));
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`JARVIS_ORCHESTRATOR_LISTENING=http://${HOST}:${PORT}`);
+  tick().catch(() => {});
+});
+

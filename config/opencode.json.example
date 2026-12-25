@@ -1,0 +1,63 @@
+﻿{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "freelm/chat:tools",
+  "providers": {
+    "freelm": {
+      "name": "FreeLM Free-Only Router",
+      "env": ["FREELM_SERVER_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:4000/v1"
+      },
+      "models": {
+        "chat:tools": {
+          "name": "FreeLM Auto (Tools)"
+        },
+        "auto": {
+          "name": "FreeLM Auto (Chat)"
+        },
+        "chat:fast": {
+          "name": "FreeLM Fast"
+        },
+        "chat:large": {
+          "name": "FreeLM Large"
+        }
+      }
+    }
+  },
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "freelm", "effect": "allow" }
+  ],
+  "permissions": [
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "*\\.env*", "effect": "deny" },
+    { "action": "read", "resource": "*secrets*", "effect": "deny" },
+    { "action": "read", "resource": "*\\.ssh*", "effect": "deny" },
+    { "action": "read", "resource": "*id_ed25519*", "effect": "deny" },
+    { "action": "read", "resource": "*<prod_vps_key>*", "effect": "deny" },
+    { "action": "edit", "resource": "*", "effect": "ask" },
+    { "action": "edit", "resource": "C:/ai-server/workspaces/*", "effect": "allow" },
+    { "action": "edit", "resource": "C:\\ai-server\\workspaces\\*", "effect": "allow" },
+    { "action": "shell", "resource": "*", "effect": "allow" },
+    { "action": "shell", "resource": "*Remove-Item*", "effect": "ask" },
+    { "action": "shell", "resource": "*rm *", "effect": "ask" },
+    { "action": "shell", "resource": "*del *", "effect": "ask" },
+    { "action": "shell", "resource": "*Format-Volume*", "effect": "ask" },
+    { "action": "shell", "resource": "*git push*", "effect": "ask" },
+    { "action": "shell", "resource": "*git reset --hard*", "effect": "ask" },
+    { "action": "shell", "resource": "*Stop-Service*", "effect": "ask" },
+    { "action": "shell", "resource": "*Restart-Computer*", "effect": "ask" },
+    { "action": "shell", "resource": "*Stop-Computer*", "effect": "ask" },
+    { "action": "shell", "resource": "*Remove-ScheduledTask*", "effect": "ask" },
+    { "action": "shell", "resource": "*C:\\FiveM*", "effect": "ask" },
+    { "action": "shell", "resource": "*C:/FiveM*", "effect": "ask" },
+    { "action": "shell", "resource": "*<PROD_VPS_IP>*", "effect": "deny" },
+    { "action": "shell", "resource": "*<prod_vps_key>*", "effect": "deny" },
+    { "action": "webfetch", "resource": "*", "effect": "allow" },
+    { "action": "websearch", "resource": "*", "effect": "allow" },
+    { "action": "subagent", "resource": "*", "effect": "allow" }
+  ]
+}
+

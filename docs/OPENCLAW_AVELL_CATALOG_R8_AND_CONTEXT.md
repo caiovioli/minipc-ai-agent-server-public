@@ -1,0 +1,10 @@
+# AVELL R8 — 2026-12-17
+
+Evidência de terminal do proprietário: AVELL_MODELS=16, TOTAL_MODELS=29, OTHER_PROVIDERS_PRESERVED=PASS, PRIMARY_MODEL_PRESERVED=PASS, dois VALIDATOR_EXIT_CODE=0, AVELL_CATALOG_SYNC=PASS. 11 novos modelos, cinco preservados. Configuração ativa validada, UI e inferência ainda não homologadas. Contexto configurado 8192 e saída 1024, exceto nemotron-mini:4b contexto 4096. Entrada dos novos modelos somente texto. Rollback local openclaw.json.rollback-142640c5779543e0bbf77987097e9477; não publicar conteúdo secreto.
+
+Inventário anterior: Mini-PC cinco instalados, sete cadastrados; llama3.2:1b e qwen2.5:3b ausentes. LIAN-LI /api/version via 11436 respondeu, /api/tags timeout 15s; não concluir falha de túnel. FreeLM quatro aliases preservados. Overflow reproduzido em nova conversa com apenas Olá; causa raiz ainda não comprovada. Configuração defaults de contexto/bootstrap/compaction/pruning não explícita. CLI agent suporta --model, --session-id, --thinking e --timeout.
+
+## MISSION 002C — Model Control Center (requisito, não implementado)
+Exibir por modelo/máquina contexto nativo reportado, contexto configurado, contexto efetivamente alocado e limite operacional homologado. Personalização por sessão ou padrão persistente, limite de saída separado, perfis de contexto e seletor de esforço off/low/medium/high quando efetivamente suportado. Não confundir thinking booleano com níveis graduais. Verificar schema e transporte reais da versão instalada antes de alterar params.num_ctx, params.think ou contextTokens. Medir consumo e preservar segurança, compactação e FreeLM. Mobile e desktop. Não oferecer contextos acima do limite operacional como seguros. Priorizar inferência real antes de UI adicional.
+
+Contextos nativos AVELL: 262144 qwen3.5:0.8b, qwen3.5:2b, nemotron-3-nano:4b; 131072 llama3.2:1b, llama3.2:3b, gemma4:e2b, deepseek-r1:1.5b; 128000 lfm2.5-thinking:1.2b; 32768 qwen2.5:1.5b, qwen2.5-coder:1.5b, qwen2.5-coder:3b, gemma3:1b, gemma3:270m, functiongemma:270m, exaone-deep:2.4b; 4096 nemotron-mini:4b. Capacidade nativa não equivale a contexto sustentável na GTX1650.

@@ -1,0 +1,697 @@
+﻿{
+    "agents":  {
+                   "defaults":  {
+                                    "workspace":  "C:\\ai-server\\workspaces\\ia-first",
+                                    "model":  {
+                                                  "primary":  "freelm/tools",
+                                                  "fallbacks":  [
+                                                                    "freelm/auto",
+                                                                    "freelm/fast"
+                                                                ]
+                                              },
+                                    "maxConcurrent":  2,
+                                    "subagents":  {
+                                                      "maxConcurrent":  2,
+                                                      "model":  "freelm/tools"
+                                                  },
+                                    "bootstrapMaxChars":  4000,
+                                    "bootstrapTotalMaxChars":  8000,
+                                    "systemAgent":  {
+                                                        "agentId":  "main"
+                                                    }
+                                },
+                   "ownership":  "explicit",
+                   "entries":  {
+                                   "main":  {
+                                                "name":  "main",
+                                                "workspace":  "C:\\ai-server\\workspaces\\ia-first",
+                                                "agentDir":  "C:\\Users\\<WINDOWS_USER>\\.openclaw\\agents\\main\\agent",
+                                                "identity":  {
+                                                                 "name":  "main"
+                                                             }
+                                            },
+                                   "jarvis":  {
+                                                  "name":  "jarvis",
+                                                  "workspace":  "C:\\ai-server\\workspaces\\jarvis",
+                                                  "agentDir":  "C:\\Users\\<WINDOWS_USER>\\.openclaw\\agents\\jarvis\\agent",
+                                                  "identity":  {
+                                                                   "name":  "jarvis"
+                                                               },
+                                                  "model":  "freelm/tools"
+                                              }
+                               }
+               },
+    "plugins":  {
+                    "entries":  {
+                                    "anthropic":  {
+                                                      "config":  {
+                                                                     "sessionCatalog":  {
+                                                                                            "enabled":  false
+                                                                                        }
+                                                                 },
+                                                      "enabled":  false
+                                                  },
+                                    "codex":  {
+                                                  "config":  {
+                                                                 "sessionCatalog":  {
+                                                                                        "enabled":  false
+                                                                                    }
+                                                             }
+                                              },
+                                    "alibaba":  {
+                                                    "enabled":  false
+                                                },
+                                    "azure-speech":  {
+                                                         "enabled":  false
+                                                     },
+                                    "bifrost":  {
+                                                    "enabled":  false
+                                                },
+                                    "browser":  {
+                                                    "enabled":  false
+                                                },
+                                    "canvas":  {
+                                                   "enabled":  false
+                                               },
+                                    "clawrouter":  {
+                                                       "enabled":  false
+                                                   },
+                                    "copilot-proxy":  {
+                                                          "enabled":  false
+                                                      },
+                                    "cua-computer":  {
+                                                         "enabled":  false
+                                                     },
+                                    "deep-research":  {
+                                                          "enabled":  false
+                                                      },
+                                    "deepgram":  {
+                                                     "enabled":  false
+                                                 },
+                                    "device-pair":  {
+                                                        "enabled":  false
+                                                    },
+                                    "document-extract":  {
+                                                             "enabled":  false
+                                                         },
+                                    "elevenlabs":  {
+                                                       "enabled":  false
+                                                   },
+                                    "fal":  {
+                                                "enabled":  false
+                                            },
+                                    "file-transfer":  {
+                                                          "enabled":  false
+                                                      },
+                                    "geolocation":  {
+                                                        "enabled":  false
+                                                    },
+                                    "github":  {
+                                                   "enabled":  false
+                                               },
+                                    "github-copilot":  {
+                                                           "enabled":  false
+                                                       },
+                                    "google":  {
+                                                   "enabled":  false
+                                               },
+                                    "huggingface":  {
+                                                        "enabled":  false
+                                                    },
+                                    "kie":  {
+                                                "enabled":  false
+                                            },
+                                    "linux-node":  {
+                                                       "enabled":  false
+                                                   },
+                                    "litellm":  {
+                                                    "enabled":  false
+                                                },
+                                    "llama-cpp":  {
+                                                      "enabled":  false
+                                                  },
+                                    "llmman":  {
+                                                   "enabled":  false
+                                               },
+                                    "lmstudio":  {
+                                                     "enabled":  false
+                                                 },
+                                    "microsoft":  {
+                                                      "enabled":  false
+                                                  },
+                                    "microsoft-foundry":  {
+                                                              "enabled":  false
+                                                          },
+                                    "minimax":  {
+                                                    "enabled":  false
+                                                },
+                                    "nvidia":  {
+                                                   "enabled":  false
+                                               },
+                                    "omlx":  {
+                                                 "enabled":  false
+                                             },
+                                    "openai":  {
+                                                   "enabled":  false
+                                               },
+                                    "opencode-go":  {
+                                                        "enabled":  false
+                                                    },
+                                    "openrouter":  {
+                                                       "enabled":  false
+                                                   },
+                                    "requesty":  {
+                                                     "enabled":  false
+                                                 },
+                                    "rerank":  {
+                                                   "enabled":  false
+                                               },
+                                    "runway":  {
+                                                   "enabled":  false
+                                               },
+                                    "senseaudio":  {
+                                                       "enabled":  false
+                                                   },
+                                    "sglang":  {
+                                                   "enabled":  false
+                                               },
+                                    "skill-workshop":  {
+                                                           "enabled":  false
+                                                       },
+                                    "talk-voice":  {
+                                                       "enabled":  false
+                                                   },
+                                    "together":  {
+                                                     "enabled":  false
+                                                 },
+                                    "tts-local-cli":  {
+                                                          "enabled":  false
+                                                      },
+                                    "vllm":  {
+                                                 "enabled":  false
+                                             },
+                                    "xai":  {
+                                                "enabled":  false
+                                            }
+                                }
+                },
+    "meta":  {
+                 "migrations":  {
+                                    "modelPolicyAllowlist":  true,
+                                    "skillWorkshopPlugin":  true,
+                                    "skillLibraryToolSplit":  true
+                                },
+                 "lastTouchedVersion":  "2026.12.13"
+             },
+    "gateway":  {
+                    "mode":  "local",
+                    "auth":  {
+                                 "mode":  "password",
+                                 "password":  "\u003cREDACTED\u003e",
+                                 "rateLimit":  {
+                                                   "maxAttempts":  5,
+                                                   "windowMs":  60000,
+                                                   "lockoutMs":  60000,
+                                                   "exemptLoopback":  false
+                                               }
+                             },
+                    "port":  7753,
+                    "bind":  "lan",
+                    "tailscale":  {
+                                      "mode":  "off"
+                                  },
+                    "controlUi":  {
+                                      "allowedOrigins":  [
+                                                             "https://<TAILSCALE_HOST>.ts.net",
+                                                             "https://<MINIPC_LAN_IP>:7753",
+                                                             "https://127.0.0.1:7753",
+                                                             "https://localhost:7753"
+                                                         ],
+                                      "environment":  {
+                                                          "label":  "MINI-PC",
+                                                          "color":  "green"
+                                                      }
+                                  },
+                    "trustedProxies":  [
+                                           "127.0.0.1",
+                                           "::1"
+                                       ],
+                    "tls":  {
+                                "enabled":  true,
+                                "certPath":  "C:\\ai-server\\secrets\\tls\\openclaw-<MINIPC_LAN_IP>.crt.pem",
+                                "keyPath":  "C:\\ai-server\\secrets\\tls\\openclaw-<MINIPC_LAN_IP>.key.pem"
+                            },
+                    "publicOrigin":  "https://<TAILSCALE_HOST>.ts.net"
+                },
+    "tools":  {
+                  "profile":  "coding",
+                  "deny":  [
+                               "browser",
+                               "canvas",
+                               "cua_computer",
+                               "deep_research",
+                               "dir_fetch",
+                               "dir_list",
+                               "file_fetch",
+                               "file_write",
+                               "theme",
+                               "tts",
+                               "talk_voice",
+                               "skill_workshop",
+                               "suggest_task",
+                               "progress_card",
+                               "update_goal",
+                               "terminal",
+                               "image_generate",
+                               "video_generate",
+                               "cron",
+                               "node_inference",
+                               "github_read",
+                               "github_search",
+                               "code_execution",
+                               "x_search",
+                               "local_image"
+                           ],
+                  "exec":  {
+                               "host":  "gateway",
+                               "mode":  "allowlist",
+                               "pathPrepend":  [
+                                                   "C:\\ai-server\\bin",
+                                                   "C:\\ai-server\\node24",
+                                                   "C:\\ai-server\\ollama",
+                                                   "C:\\Program Files\\Git\\cmd",
+                                                   "C:\\Program Files\\GitHub CLI",
+                                                   "C:\\Program Files\\Tailscale"
+                                               ]
+                           },
+                  "elevated":  {
+                                   "enabled":  false
+                               },
+                  "byProvider":  {
+                                     "ollama":  {
+                                                    "allow":  [
+                                                                  "exec",
+                                                                  "read",
+                                                                  "write",
+                                                                  "edit",
+                                                                  "ls",
+                                                                  "session_status"
+                                                              ]
+                                                },
+                                     "ollama-avell":  {
+                                                          "allow":  [
+                                                                        "exec",
+                                                                        "read",
+                                                                        "write",
+                                                                        "edit",
+                                                                        "ls",
+                                                                        "session_status"
+                                                                    ]
+                                                      },
+                                     "ollama-2060":  {
+                                                         "allow":  [
+                                                                       "exec",
+                                                                       "read",
+                                                                       "write",
+                                                                       "edit",
+                                                                       "ls",
+                                                                       "session_status"
+                                                                   ]
+                                                     },
+                                     "ollama-avell/gemma3:270m":  {
+                                                                      "profile":  "minimal",
+                                                                      "allow":  {
+
+                                                                                }
+                                                                  },
+                                     "ollama-avell/gemma3:1b":  {
+                                                                    "profile":  "minimal",
+                                                                    "allow":  {
+
+                                                                              }
+                                                                },
+                                     "ollama-avell/exaone-deep:2.4b":  {
+                                                                           "profile":  "minimal",
+                                                                           "allow":  {
+
+                                                                                     }
+                                                                       }
+                                 }
+              },
+    "wizard":  {
+                   "lastRunAt":  "2026-12-16T22:03:14.487Z",
+                   "lastRunVersion":  "2026.12.13",
+                   "lastRunCommand":  "onboard",
+                   "lastRunMode":  "local"
+               },
+    "models":  {
+                   "mode":  "merge",
+                   "providers":  {
+                                     "freelm":  {
+                                                    "baseUrl":  "http://127.0.0.1:4000/v1",
+                                                    "apiKey":  "\u003cREDACTED\u003e",
+                                                    "api":  "openai-completions",
+                                                    "models":  [
+                                                                   {
+                                                                       "cost":  {
+                                                                                    "output":  0,
+                                                                                    "cacheRead":  0,
+                                                                                    "cacheWrite":  0,
+                                                                                    "input":  0
+                                                                                },
+                                                                       "name":  "[NUVEM] FreeLM Tools (Curated)",
+                                                                       "input":  "text",
+                                                                       "id":  "tools",
+                                                                       "reasoning":  false,
+                                                                       "maxTokens":  8192,
+                                                                       "contextWindow":  131072
+                                                                   },
+                                                                   {
+                                                                       "cost":  {
+                                                                                    "output":  0,
+                                                                                    "cacheRead":  0,
+                                                                                    "cacheWrite":  0,
+                                                                                    "input":  0
+                                                                                },
+                                                                       "name":  "[NUVEM] FreeLM Auto",
+                                                                       "input":  "text",
+                                                                       "id":  "auto",
+                                                                       "reasoning":  false,
+                                                                       "maxTokens":  8192,
+                                                                       "contextWindow":  131072
+                                                                   },
+                                                                   {
+                                                                       "cost":  {
+                                                                                    "output":  0,
+                                                                                    "cacheRead":  0,
+                                                                                    "cacheWrite":  0,
+                                                                                    "input":  0
+                                                                                },
+                                                                       "name":  "[NUVEM] FreeLM Fast",
+                                                                       "input":  "text",
+                                                                       "id":  "fast",
+                                                                       "reasoning":  false,
+                                                                       "maxTokens":  8192,
+                                                                       "contextWindow":  131072
+                                                                   },
+                                                                   {
+                                                                       "cost":  {
+                                                                                    "output":  0,
+                                                                                    "cacheRead":  0,
+                                                                                    "cacheWrite":  0,
+                                                                                    "input":  0
+                                                                                },
+                                                                       "name":  "[NUVEM] FreeLM Reasoning",
+                                                                       "input":  "text",
+                                                                       "id":  "reasoning",
+                                                                       "reasoning":  true,
+                                                                       "maxTokens":  8192,
+                                                                       "contextWindow":  131072
+                                                                   }
+                                                               ]
+                                                },
+                                     "ollama-avell":  {
+                                                          "baseUrl":  "http://127.0.0.1:11435",
+                                                          "api":  "ollama",
+                                                          "apiKey":  "\u003cREDACTED\u003e",
+                                                          "models":  [
+                                                                         {
+                                                                             "id":  "lfm2.5-thinking:1.2b",
+                                                                             "name":  "[AVELL - GPU] lfm2.5-thinking:1.2b",
+                                                                             "contextWindow":  16384,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  2048,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      }
+                                                                         },
+                                                                         {
+                                                                             "id":  "gemma3:1b",
+                                                                             "name":  "[AVELL - GPU] gemma3:1b",
+                                                                             "contextWindow":  16384,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  2048,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      }
+                                                                         },
+                                                                         {
+                                                                             "id":  "qwen2.5:1.5b",
+                                                                             "name":  "[AVELL - GPU] qwen2.5:1.5b",
+                                                                             "contextWindow":  16384,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  2048,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      }
+                                                                         },
+                                                                         {
+                                                                             "id":  "qwen3.5:0.8b",
+                                                                             "name":  "[AVELL - GPU] qwen3.5:0.8b",
+                                                                             "contextWindow":  16384,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  2048,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      }
+                                                                         },
+                                                                         {
+                                                                             "id":  "llama3.2:1b",
+                                                                             "name":  "[AVELL - GPU] llama3.2:1b",
+                                                                             "contextWindow":  16384,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  2048,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      }
+                                                                         },
+                                                                         {
+                                                                             "id":  "nemotron-mini:4b",
+                                                                             "name":  "[AVELL - GPU] nemotron-mini:4b",
+                                                                             "contextWindow":  4096,
+                                                                             "contextTokens":  4096,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  false,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "nemotron-3-nano:4b",
+                                                                             "name":  "[AVELL - GPU] nemotron-3-nano:4b",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  true,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "qwen2.5-coder:3b",
+                                                                             "name":  "[AVELL - GPU] qwen2.5-coder:3b",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  false,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "llama3.2:3b",
+                                                                             "name":  "[AVELL - GPU] llama3.2:3b",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  false,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "exaone-deep:2.4b",
+                                                                             "name":  "[AVELL - GPU] exaone-deep:2.4b",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  false,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "gemma4:e2b",
+                                                                             "name":  "[AVELL - GPU] gemma4:e2b",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  true,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "qwen3.5:2b",
+                                                                             "name":  "[AVELL - GPU] qwen3.5:2b",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  true,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "deepseek-r1:1.5b",
+                                                                             "name":  "[AVELL - GPU] deepseek-r1:1.5b",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  true,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "qwen2.5-coder:1.5b",
+                                                                             "name":  "[AVELL - GPU] qwen2.5-coder:1.5b",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  false,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "functiongemma:270m",
+                                                                             "name":  "[AVELL - GPU] functiongemma:270m",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  false,
+                                                                             "input":  "text"
+                                                                         },
+                                                                         {
+                                                                             "id":  "gemma3:270m",
+                                                                             "name":  "[AVELL - GPU] gemma3:270m",
+                                                                             "contextWindow":  8192,
+                                                                             "contextTokens":  16384,
+                                                                             "maxTokens":  1024,
+                                                                             "cost":  {
+                                                                                          "input":  0,
+                                                                                          "cacheRead":  0,
+                                                                                          "cacheWrite":  0,
+                                                                                          "output":  0
+                                                                                      },
+                                                                             "reasoning":  false,
+                                                                             "input":  "text"
+                                                                         }
+                                                                     ]
+                                                      },
+                                     "ollama-2060":  {
+                                                         "baseUrl":  "http://127.0.0.1:11436",
+                                                         "api":  "ollama",
+                                                         "apiKey":  "\u003cREDACTED\u003e",
+                                                         "models":  [
+                                                                        {
+                                                                            "id":  "nemotron-3-nano:4b",
+                                                                            "name":  "[LIAN-LI - RTX 2060] nemotron-3-nano:4b",
+                                                                            "contextWindow":  16384,
+                                                                            "contextTokens":  16384,
+                                                                            "maxTokens":  2048,
+                                                                            "cost":  {
+                                                                                         "input":  0,
+                                                                                         "cacheRead":  0,
+                                                                                         "cacheWrite":  0,
+                                                                                         "output":  0
+                                                                                     },
+                                                                            "reasoning":  true,
+                                                                            "input":  "text"
+                                                                        },
+                                                                        {
+                                                                            "id":  "qwen3.5:4b",
+                                                                            "name":  "[LIAN-LI - RTX 2060] qwen3.5:4b",
+                                                                            "contextWindow":  16384,
+                                                                            "contextTokens":  16384,
+                                                                            "maxTokens":  2048,
+                                                                            "cost":  {
+                                                                                         "input":  0,
+                                                                                         "cacheRead":  0,
+                                                                                         "cacheWrite":  0,
+                                                                                         "output":  0
+                                                                                     },
+                                                                            "reasoning":  true,
+                                                                            "input":  "text"
+                                                                        }
+                                                                    ]
+                                                     }
+                                 }
+               },
+    "skills":  {
+                   "allowBundled":  {
+
+                                    }
+               },
+    "talk":  {
+                 "agentId":  "main"
+             }
+}
