@@ -9,8 +9,8 @@
 - **Fluxo de execução:**
   1. O **Jarvis Orchestrator** (`127.0.0.1:7756`) recebe o pedido humano, remove metadados internos do OpenClaw e grava `<ts>-handoff.md`.
   2. O **DeepSeek Web** (`chat.deepseek.com` via `deepseek-web.mjs`) recebe **`regras.md` + `<ts>-handoff.md` + arquivos do projeto mencionados** anexados (upload), e qualquer arquivo/código gerado pelo DeepSeek é baixado automaticamente para `.jarvis-downloads/<ts>/` (`--download-dir`).
-  3. O **Executor Local** (OpenClaw + ferramentas PowerShell/arquivo/GitHub) executa os passos, salva a saída em `<ts>-exec-log.md` e, se houver falha, reenvia o log ao DeepSeek para gerar `<ts>-deepseek-recovery.md`.
-  4. **Auditoria de Qualidade Obrigatória (Meta `10/10`, Aceite `> 9/10`):** antes de entregar qualquer resultado como pronto ao usuário, o Executor deve rodar uma checagem técnica (links `#id`, classes CSS, scripts/JS, encoding UTF-8, testes) e **submeter o projeto/resultado ao DeepSeek Web para auditoria de qualidade buscando nota `10/10`**. Só aceitar o trabalho se a nota retornar **`> 9/10`** (`>= 9.5/10` ou `10/10`); se vier `<= 9/10`, corrigir todos os apontamentos e reauditar.
+  3. O **Executor Local** (OpenClaw + ferramentas PowerShell/arquivo/GitHub) aplica **edições cirúrgicas por substituição de trechos** (em vez de reescrever arquivos inteiros do zero, evitando truncamento e economizando tokens), salva a saída em `<ts>-exec-log.md` e, se houver falha, reenvia o log ao DeepSeek para gerar `<ts>-deepseek-recovery.md`.
+  4. **Ciclo de Auditoria Obrigatória (Meta `10/10`, Aceite `> 9/10`, Máximo `10x`):** antes de entregar qualquer resultado como pronto, o Executor deve rodar **checagem de sintaxe** (`node --check`, `py_compile`, validação HTML/CSS/JS) no arquivo completo já editado e **enviar o arquivo completo editado para auditoria no DeepSeek Web** buscando nota `10/10`. Se o DeepSeek apontar bugs ou sugerir melhorias (ou nota `<= 9/10`), aplicar as melhorias cirurgicamente, revalidar sintaxe e repetir a auditoria — **limitado a no máximo 10 ciclos**.
   5. **Publicação Pública + Link Externo + Download na Conversa:** publicar o projeto final em repositório GitHub **PÚBLICO** (`--public`) para visualização por link externo (habilitando GitHub Pages em `https://<GITHUB_USER>.github.io/<repo>/` quando houver HTML/site, além do link do repositório `https://github.com/<GITHUB_USER>/<repo>`), junto com relatório, logs `.md` e documentação atualizada. **Sempre** exibir na conversa os arquivos gerados/alterados com link clicável de download — tanto direto via Mini-PC (`https://<TAILSCALE_HOST>.ts.net/dl?...`) quanto via GitHub quando publicado (`https://raw.githubusercontent.com/<GITHUB_USER>/<repo>/main/<arquivo>` ou link do arquivo no GitHub).
 
 ## 2. Ferramentas Disponíveis no Ambiente
@@ -40,7 +40,7 @@
 ## 4. Como Responder (Formato e Rubrica Nota >= 9/10)
 Para o Jarvis considerar sua resposta aprovada (**nota >= 9/10**), cumpra todos os critérios abaixo:
 1. **Zero chutes ou placeholders:** use apenas caminhos, comandos e binários reais listados na Seção 2.
-2. **Comandos exatos e idempotentes:** blocos `powershell` prontos para copiar e executar sem interação humana (sem prompts interativos, usando `-Force`, `-NonInteractive`, criação prévia de diretórios).
+2. **Edições cirúrgicas e idempotentes:** ao alterar arquivos existentes, prefira localizar o trecho exato e substituir apenas as partes novas/atualizadas (patch/substituição em PowerShell/Python/`edit`) em vez de reescrever o arquivo inteiro; use `New-Item -Force`, UTF-8 explícito e comandos não interativos.
 3. **Verificação pós-execução obrigatória:** inclua ao final um comando de teste/checagem que comprove objetivamente que o resultado funciona.
 4. **Autoavaliação explícita:** informe `Nota de Confiança: X/10` justificando os critérios acima; só entregue quando `>= 9/10`.
 
