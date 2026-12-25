@@ -138,7 +138,7 @@ const PREFERRED_MODELS = {
   'ollama-avell': {
     code: ['qwen2.5-coder:3b', 'qwen2.5-coder:1.5b', 'qwen2.5:1.5b'],
     reasoning: ['exaone-deep:2.4b', 'deepseek-r1:1.5b', 'lfm2.5-thinking:1.2b'],
-    orchestration: ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b', 'lfm2.5-thinking:1.2b'],
+    orchestration: ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b'],
     general: ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b', 'gemma3:1b']
   },
   'ollama-2060': {
@@ -712,6 +712,9 @@ const server = http.createServer(async (req, res) => {
       let s = String(txt || '');
       s = s.replace(/For this turn only[\s\S]*?(?:End OpenClaw runtime context\.|End turn instructions\.|$)/gi, ' ');
       s = s.replace(/This turn only:[\s\S]*?End turn instructions\./gi, ' ');
+      s = s.replace(/Continue the current task from the existing transcript[\s\S]*?(?=\n\n|$)/gi, ' ');
+      s = s.replace(/"?\s*block from OpenClaw runtime context[\s\S]*?(?:End OpenClaw runtime context\.|$)/gi, ' ');
+      s = s.replace(/End OpenClaw runtime context\./gi, ' ');
       s = s.replace(/OpenClaw runtime context:[\s\S]*?(?=\n\n|$)/gi, ' ');
       s = s.replace(/Conversation info \(untrusted metadata\):[\s\S]*?```json[\s\S]*?```/gi, ' ');
       s = s.replace(/```json[\s\S]*?```/gi, ' ');
@@ -720,7 +723,7 @@ const server = http.createServer(async (req, res) => {
     };
 
     const cleanObjective = extractHumanObjective(lastUserRaw);
-    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only/i.test(lastUserRaw.slice(0, 500));
+    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime/i.test(lastUserRaw.slice(0, 500));
     let deepseekNotice = '';
 
     const buildConversationTranscript = (allMsgs) => {
@@ -953,11 +956,26 @@ const server = http.createServer(async (req, res) => {
       // Failover to online remote GPU workers (never Mini-PC 11434) with native OpenAI tool_calls AND full DeepSeek plan
       const gpuWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider IN ('ollama-avell','ollama-2060') ORDER BY COALESCE(last_tps, 0) DESC").all();
       const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
-      const nonSysMsgs = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer').slice(-6);
-      let compactMsgs = [...extraMsgs, ...sysMsgs, ...nonSysMsgs];
+      const nonSysMsgs = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer').slice(-4);
+      const compactForGpu16k = (arr) => {
+        let budget = 9500;
+        const out = [];
+        for (const m of arr) {
+          if (!m) continue;
+          const raw = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
+          const cap = m.role === 'system' ? 3500 : 1200;
+          const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[compactado; plano completo em C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md]` : raw;
+          if (budget - clipped.length < 0 && out.length >= 2) continue;
+          budget -= clipped.length;
+          out.push({ ...m, content: clipped });
+        }
+        return out;
+      };
+      let compactMsgs = compactForGpu16k([...extraMsgs, ...sysMsgs, ...nonSysMsgs]);
+      const fullContextForRole = `${cleanObjective} ${nonSysMsgs.map(m => typeof m.content === 'string' ? m.content : '').join(' ')}`.slice(0, 3000);
       const detectAvellRole = () => {
-        if (/html|css|js|python|powershell|script|codigo|code|bug|fix|landing|app|api|github|arquivo/i.test(cleanObjective)) return 'code';
-        if (/analis|planej|arquitet|raciocin|compar|por que|why|auditor/i.test(cleanObjective)) return 'reasoning';
+        if (/html|css|js|python|powershell|script|codigo|code|bug|fix|landing|app|api|github|arquivo|formulario/i.test(fullContextForRole)) return 'code';
+        if (/analis|planej|arquitet|raciocin|compar|por que|why|auditor/i.test(fullContextForRole)) return 'reasoning';
         return 'orchestration';
       };
 
