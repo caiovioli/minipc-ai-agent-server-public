@@ -778,7 +778,42 @@ const server = http.createServer(async (req, res) => {
       return null;
     };
 
-    const synthesizeSmartHandoff = async (latestMsg, transcript) => {
+    const getRelevantSkillsContext = (objectiveText) => {
+      const roots = ['C:\\ai-server\\workspaces\\ia-first\\skills', path.join(process.env.USERPROFILE || '', '.openclaw', 'skills')];
+      const seen = new Map();
+      for (const r of roots) {
+        if (!r || !fs.existsSync(r)) continue;
+        try {
+          for (const dir of fs.readdirSync(r)) {
+            if (seen.has(dir)) continue;
+            const sm = path.join(r, dir, 'SKILL.md');
+            if (!fs.existsSync(sm)) continue;
+            const raw = fs.readFileSync(sm, 'utf8').slice(0, 700);
+            const descMatch = raw.match(/description:\s*["']?([^\r\n"']+)/i);
+            const desc = (descMatch?.[1] || raw.replace(/\s+/g, ' ').slice(0, 120)).trim();
+            seen.set(dir, desc.slice(0, 140));
+          }
+        } catch {}
+      }
+      const priority = [
+        'using-superpowers', 'brainstorming', 'writing-plans', 'executing-plans',
+        'systematic-debugging', 'test-driven-development', 'verification-before-completion',
+        'requesting-code-review', 'ponytail', 'ponytail-audit', 'ponytail-review', 'ponytail-task-to-pr'
+      ];
+      const lines = [];
+      for (const name of priority) {
+        if (seen.has(name)) lines.push(`- ${name}: ${seen.get(name)}`);
+      }
+      for (const [name, desc] of seen.entries()) {
+        if (lines.length >= 18) break;
+        if (!priority.includes(name) && /superpower|ponytail|ia-first|debug|plan|audit|review/i.test(`${name} ${objectiveText}`)) {
+          lines.push(`- ${name}: ${desc}`);
+        }
+      }
+      return lines.join('\n');
+    };
+
+    const synthesizeSmartHandoff = async (latestMsg, transcript, skillsCtx = '') => {
       let effectiveTranscript = transcript;
       if (transcript && transcript.length > 3500) {
         const chunkMsgs = transcript.split('\n').filter(Boolean).map(l => ({ role: 'user', content: l }));
@@ -789,18 +824,20 @@ const server = http.createServer(async (req, res) => {
       }
       const synthSystem = [
         'Você é o Preparador de Handoff do Jarvis.',
-        'Analise TODO o histórico da conversa do OpenClaw abaixo + a última mensagem do usuário.',
+        'Analise TODO o histórico da conversa do OpenClaw + as skills Superpowers/Ponytails disponíveis + a última mensagem do usuário.',
         'NUNCA repita apenas "continue", "faz", "sim" ou frases curtas sem contexto.',
-        'Escreva em português um handoff claro e autossuficiente para o DeepSeek saber exatamente do que se trata o projeto, o que já foi feito, o que falhou/parou e o que precisa ser feito agora.',
+        'Escreva em português um handoff claro e autossuficiente para o DeepSeek saber exatamente do que se trata o projeto, o que já foi feito, quais skills aplicar e o que precisa ser feito agora.',
         'Formato obrigatório:',
         '### Objetivo Real Consolidado',
         '(descreva o objetivo completo inferido da conversa)',
         '### O Que Já Foi Feito',
         '(liste arquivos, comandos, decisões e resultados já obtidos)',
         '### Ponto Atual / Pendências',
-        '(onde parou e o que o usuário está pedindo agora)'
+        '(onde parou e o que o usuário está pedindo agora)',
+        '### Skills Superpowers / Ponytails Aplicáveis',
+        '(escolha 2-4 skills da lista abaixo para guiar planejamento, execução e auditoria)'
       ].join('\n');
-      const synthUser = `Última mensagem do usuário: "${latestMsg}"\n\nHistórico da conversa no OpenClaw:\n${effectiveTranscript || '(primeira mensagem da conversa)'}`;
+      const synthUser = `Última mensagem do usuário: "${latestMsg}"\n\nSkills disponíveis (Superpowers & Ponytails):\n${skillsCtx || '(padrão)'}\n\nHistórico da conversa no OpenClaw:\n${effectiveTranscript || '(primeira mensagem da conversa)'}`;
 
       // 1) Tenta FreeLM rápido (nuvem)
       try {
@@ -853,9 +890,8 @@ const server = http.createServer(async (req, res) => {
       const planPath = path.join(HANDOFFS_DIR, `${tsTag}-deepseek-plan.md`);
       const workspacePlanPath = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md';
       const transcript = buildConversationTranscript(msgs);
-      const smartSummary = msgs.length > 1 || cleanObjective.length < 35
-        ? await synthesizeSmartHandoff(cleanObjective, transcript)
-        : '';
+      const skillsCtx = getRelevantSkillsContext(cleanObjective);
+      const smartSummary = await synthesizeSmartHandoff(cleanObjective, transcript, skillsCtx);
 
       const handoffMd = [
         `# Handoff Contextualizado para DeepSeek — ${new Date().toISOString()}`,
@@ -863,12 +899,13 @@ const server = http.createServer(async (req, res) => {
         '## Última Mensagem do Usuário',
         cleanObjective,
         '',
-        ...(smartSummary ? ['## Síntese Contextual (Gerada a partir do Histórico Completo)', smartSummary, ''] : []),
+        ...(smartSummary ? ['## Síntese Contextual (Gerada a partir do Histórico + Skills)', smartSummary, ''] : []),
+        ...(skillsCtx ? ['## Skills Ativas no OpenClaw (Superpowers & Ponytails)', skillsCtx, ''] : []),
         '## Histórico da Conversa no OpenClaw',
         transcript || `- **Usuário:** ${cleanObjective}`,
         '',
         '## Instrução',
-        'Considere TODO o histórico acima e os passos anteriores (não apenas a última mensagem isolada). Siga integralmente as regras, o ambiente, o formato de resposta e a rubrica Nota >= 9/10 descritos no arquivo `regras.md` anexado.'
+        'Considere TODO o histórico acima, os passos anteriores e as skills Superpowers/Ponytails disponíveis. Siga integralmente as regras, o ambiente, o formato de resposta e a rubrica Nota >= 9/10 descritos no arquivo `regras.md` anexado.'
       ].join('\n');
       fs.writeFileSync(handoffPath, handoffMd, 'utf8');
 

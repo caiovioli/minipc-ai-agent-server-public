@@ -20,6 +20,10 @@
 - `playwright`
 - `C:\Program Files\GitHub CLI\gh.exe` (`gh`, autenticado na conta `<GITHUB_USER>`)
 - `C:\Program Files\Git\cmd\git.exe` (`git`)
+- **Skills Instaladas no OpenClaw (`~\.openclaw\skills\` e `C:\ai-server\workspaces\ia-first\skills\`):**
+  - **Superpowers:** `using-superpowers`, `brainstorming`, `writing-plans`, `executing-plans`, `systematic-debugging`, `test-driven-development`, `verification-before-completion`, `requesting-code-review`, `receiving-code-review`, `subagent-driven-development`, `dispatching-parallel-agents`, `using-git-worktrees`, `finishing-a-development-branch`
+  - **Ponytails:** `ponytail`, `ponytail-audit`, `ponytail-review`, `ponytail-debt`, `ponytail-gain`, `ponytail-task-to-pr`, `ponytail-help`
+  - Ao elaborar planos (`writing-plans` / `executing-plans`) e auditorias `10/10` (`verification-before-completion` / `ponytail-audit` / `ponytail-review`), considere e exija o uso dessas skills pelo executor.
 
 ## 3. Restrições Rígidas (Nunca Violar)
 - **Ollama local suspenso:** NUNCA iniciar, consultar ou testar `127.0.0.1:11434`.
