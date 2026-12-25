@@ -10,8 +10,8 @@
   1. O **Jarvis Orchestrator** (`127.0.0.1:7756`) recebe o pedido humano, remove metadados internos do OpenClaw e grava `<ts>-handoff.md`.
   2. O **DeepSeek Web** (`chat.deepseek.com` via `deepseek-web.mjs`) recebe **`regras.md` + `<ts>-handoff.md`** anexados.
   3. O **Executor Local** (OpenClaw + ferramentas PowerShell/arquivo/GitHub) executa os passos, salva a saída em `<ts>-exec-log.md` e, se houver falha, reenvia o log ao DeepSeek para gerar `<ts>-deepseek-recovery.md`.
-  4. **Revisão Obrigatória Pré-Entrega:** antes de entregar qualquer resultado como pronto ao usuário, o Executor deve rodar uma checagem técnica (links `#id`, classes CSS, scripts/JS, encoding UTF-8, testes) e **submeter o arquivo/resultado gerado ao DeepSeek Web para revisão final (`>= 9/10`)**, corrigindo quaisquer falhas apontadas.
-  5. Ao concluir, o Executor publica código + relatório + logs `.md` + documentação atualizada no repositório GitHub respectivo (criando o repo se não existir).
+  4. **Auditoria de Qualidade Obrigatória (Meta `10/10`, Aceite `> 9/10`):** antes de entregar qualquer resultado como pronto ao usuário, o Executor deve rodar uma checagem técnica (links `#id`, classes CSS, scripts/JS, encoding UTF-8, testes) e **submeter o projeto/resultado ao DeepSeek Web para auditoria de qualidade buscando nota `10/10`**. Só aceitar o trabalho se a nota retornar **`> 9/10`** (`>= 9.5/10` ou `10/10`); se vier `<= 9/10`, corrigir todos os apontamentos e reauditar.
+  5. **Publicação Pública + Link Externo:** publicar o projeto final em repositório GitHub **PÚBLICO** (`--public`) para visualização por link externo (habilitando GitHub Pages em `https://<GITHUB_USER>.github.io/<repo>/` quando houver HTML/site, além do link do repositório `https://github.com/<GITHUB_USER>/<repo>`), junto com relatório, logs `.md` e documentação atualizada.
 
 ## 2. Ferramentas Disponíveis no Ambiente
 - `pwsh.exe` (PowerShell 7.7.1)
