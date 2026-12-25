@@ -709,6 +709,8 @@ const server = http.createServer(async (req, res) => {
     // Strip OpenClaw runtime/metadata wrappers to extract the real human prompt
     const extractHumanObjective = (txt) => {
       let s = String(txt || '');
+      s = s.replace(/For this turn only[\s\S]*?(?:End OpenClaw runtime context\.|End turn instructions\.|$)/gi, ' ');
+      s = s.replace(/This turn only:[\s\S]*?End turn instructions\./gi, ' ');
       s = s.replace(/OpenClaw runtime context:[\s\S]*?(?=\n\n|$)/gi, ' ');
       s = s.replace(/Conversation info \(untrusted metadata\):[\s\S]*?```json[\s\S]*?```/gi, ' ');
       s = s.replace(/```json[\s\S]*?```/gi, ' ');
@@ -717,13 +719,14 @@ const server = http.createServer(async (req, res) => {
     };
 
     const cleanObjective = extractHumanObjective(lastUserRaw);
-    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title/i.test(lastUserRaw.slice(0, 500));
+    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only/i.test(lastUserRaw.slice(0, 500));
     let deepseekNotice = '';
 
     // 1. New human request -> create timestamped handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 4) {
       const handoffPath = path.join(HANDOFFS_DIR, `${tsTag}-handoff.md`);
       const planPath = path.join(HANDOFFS_DIR, `${tsTag}-deepseek-plan.md`);
+      const workspacePlanPath = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md';
       const handoffMd = [
         `# Handoff para DeepSeek — ${new Date().toISOString()}`,
         '',
@@ -745,16 +748,27 @@ const server = http.createServer(async (req, res) => {
           { timeout: 135000, maxBuffer: 2 * 1024 * 1024 }
         );
         const dsPlan = String(dsOut || '').trim();
-        fs.writeFileSync(planPath, `# Resposta DeepSeek — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n\n---\n\n${dsPlan}\n`, 'utf8');
+        const planDoc = `# Resposta DeepSeek — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n\n---\n\n${dsPlan}\n`;
+        fs.writeFileSync(planPath, planDoc, 'utf8');
+        try { fs.writeFileSync(workspacePlanPath, planDoc, 'utf8'); } catch {}
         extractAndSaveDeepseekLearnings(dsPlan);
         if (dsPlan) {
-          deepseekNotice = `[REGRAS]: ${REGRAS_PATH}\n[HANDOFF SALVO]: ${handoffPath}\n[PLANO/RACIOCINIO DEEPSEEK SALVO]: ${planPath}\n\n${dsPlan.slice(0, 3500)}\n\nINSTRUCAO DE EXECUCAO POR ETAPAS: Interprete o plano ou raciocinio do DeepSeek acima (mesmo se parcial/incompleto) e comece imediatamente a desenvolver e executar por etapas concretas. NAO dependa de uma resposta perfeita do DeepSeek para avancar. Ao concluir, envie os arquivos .md de log (${HANDOFFS_DIR}) e a documentacao atualizada para o repositorio GitHub respectivo.`;
+          deepseekNotice = [
+            `[REGRAS]: ${REGRAS_PATH}`,
+            `[HANDOFF SALVO]: ${handoffPath}`,
+            `[PLANO/RACIOCINIO DEEPSEEK SALVO]: ${planPath} (copia no workspace: ${workspacePlanPath})`,
+            '',
+            dsPlan.slice(0, 12000),
+            '',
+            `INSTRUCAO DE EXECUCAO POR ETAPAS: Interprete o plano ou raciocinio do DeepSeek acima (mesmo se parcial/incompleto) e comece imediatamente a desenvolver e executar por etapas concretas (leia ${workspacePlanPath} se precisar ver o restante). NAO dependa de uma resposta perfeita do DeepSeek para avancar.`,
+            `REGRA OBRIGATORIA DE REVISAO FINAL ANTES DE ENTREGAR: Antes de responder ao usuario que o resultado esta pronto, faca checagem tecnica (links #id existentes, classes CSS corretas, JS/formulario funcional, UTF-8) E solicite revisao ao DeepSeek executando via exec: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_GERADO> "Revise o arquivo/resultado gerado contra o objetivo '${cleanObjective.slice(0, 180)}' e regras.md. Aponte bugs (links quebrados, classes erradas, placeholders) e de uma nota 0-10. So aprove se >= 9/10." Salve o parecer em ${HANDOFFS_DIR}\\${tsTag}-deepseek-review.md, corrija qualquer bug apontado, e entao publique codigo + logs (${HANDOFFS_DIR}) + docs no repositorio GitHub respectivo.`
+          ].join('\n');
         }
       } catch (dsErr) {
         const reason = String(dsErr?.stderr || dsErr?.message || dsErr).replace(/\s+/g, ' ').trim().slice(0, 220);
         fs.writeFileSync(planPath, `# Erro DeepSeek — ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n- **Erro:** ${reason}\n`, 'utf8');
         logEvent('', '', 'warn', `[DEEPSEEK_WEB_ERROR] ${reason}`);
-        deepseekNotice = `[AVISO DEEPSEEK]: A consulta automatica ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. NAO pare por isso: siga ${REGRAS_PATH} e avance o desenvolvimento do objetivo por etapas concretas usando seu proprio raciocinio e ferramentas locais, e reporte o aviso ao final.`;
+        deepseekNotice = `[AVISO DEEPSEEK]: A consulta automatica ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. NAO pare por isso: siga ${REGRAS_PATH}, avance o desenvolvimento por etapas concretas, faca QA tecnico + revisao final no DeepSeek antes de entregar, publique no GitHub e reporte o aviso ao final.`;
       }
     }
 
@@ -837,20 +851,20 @@ const server = http.createServer(async (req, res) => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
           body: JSON.stringify({ ...gatedBody, model: 'tools' }),
-          signal: AbortSignal.timeout(35000)
+          signal: AbortSignal.timeout(65000)
         });
         if (fRes.ok) {
           return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools');
         }
       } catch {}
 
-      // Failover to online remote GPU workers (never Mini-PC 11434) with native OpenAI tool_calls
+      // Failover to online remote GPU workers (never Mini-PC 11434) with native OpenAI tool_calls AND full DeepSeek plan
       const gpuWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider IN ('ollama-avell','ollama-2060') ORDER BY COALESCE(last_tps, 0) DESC").all();
       const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
       const nonSysMsgs = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer').slice(-6);
-      const compactMsgs = [...sysMsgs, ...nonSysMsgs];
+      const compactMsgs = [...extraMsgs, ...sysMsgs, ...nonSysMsgs];
       for (const gw of gpuWorkers) {
-        const gwModel = gw.provider === 'ollama-avell' ? 'qwen2.5:1.5b' : 'nemotron-3-nano:4b';
+        const gwModel = gw.provider === 'ollama-avell' ? 'qwen2.5-coder:3b' : 'qwen3.5:4b';
         try {
           const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
             method: 'POST',

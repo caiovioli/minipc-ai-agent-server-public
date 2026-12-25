@@ -10,7 +10,8 @@
   1. O **Jarvis Orchestrator** (`127.0.0.1:7756`) recebe o pedido humano, remove metadados internos do OpenClaw e grava `<ts>-handoff.md`.
   2. O **DeepSeek Web** (`chat.deepseek.com` via `deepseek-web.mjs`) recebe **`regras.md` + `<ts>-handoff.md`** anexados.
   3. O **Executor Local** (OpenClaw + ferramentas PowerShell/arquivo/GitHub) executa os passos, salva a saída em `<ts>-exec-log.md` e, se houver falha, reenvia o log ao DeepSeek para gerar `<ts>-deepseek-recovery.md`.
-  4. Ao concluir, o Executor publica relatório, logs `.md` e documentação atualizada no repositório GitHub respectivo (criando o repo se não existir).
+  4. **Revisão Obrigatória Pré-Entrega:** antes de entregar qualquer resultado como pronto ao usuário, o Executor deve rodar uma checagem técnica (links `#id`, classes CSS, scripts/JS, encoding UTF-8, testes) e **submeter o arquivo/resultado gerado ao DeepSeek Web para revisão final (`>= 9/10`)**, corrigindo quaisquer falhas apontadas.
+  5. Ao concluir, o Executor publica código + relatório + logs `.md` + documentação atualizada no repositório GitHub respectivo (criando o repo se não existir).
 
 ## 2. Ferramentas Disponíveis no Ambiente
 - `pwsh.exe` (PowerShell 7.7.1)
@@ -43,4 +44,6 @@ Para o Jarvis considerar sua resposta aprovada (**nota >= 9/10**), cumpra todos 
 ## 5. Aprendizados Auto-Alimentados
 - `[2026-12-25]` Prompts do OpenClaw chegam com blocos `OpenClaw runtime context` e `openclaw.inbound_meta.v2`; o Jarvis já extrai apenas o objetivo humano antes de gerar o `handoff.md`.
 - `[2026-12-25]` Em scripts Python/PowerShell no Windows, sempre forçar UTF-8 (`encoding='utf-8'` / `-Encoding utf8`) para evitar corrupção de acentos.
+- `[2026-12-25]` Evitar falha observada em execucao: {"status":"error","tool":"exec","error":"exec denied: allowlist miss","code":"SYSTEM_RUN_DENIED"}
+- `[2026-12-25]` Evitar falha observada em execucao: {"status":"error","tool":"read","error":"Path escapes sandbox root (C:\\ai-server\\workspaces\\ia-first): C:\\ai-server\\docs\\regras.md. Us
 
