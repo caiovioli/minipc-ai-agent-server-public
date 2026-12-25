@@ -5,6 +5,7 @@
 ---
 
 ## [2026-12-25] — Expansão IA-FIRST & Auditoria Operacional
+- Adicionado suporte a upload de arquivos .md (--file), clique automático em **Tentar novamente** / **Retry** / **Regenerar** e recuperação inteligente via leitura do DOM no Playwright em scripts/deepseek-web.mjs.
 - Interceptação automática e obrigatória do **DeepSeek Web** (deepseek-web.mjs com auto-reset --new / recuperação de limite de conversa) integrada no jarvis/auto (jarvis-orchestrator.mjs), com aviso obrigatório ao usuário em caso de falha do DeepSeek.
 - Configurado Chromium persistente (127.0.0.1:9222, perfil C:\ai-server\state\deepseek-browser-profile) com scripts/Start-DeepSeekBrowser.ps1 e automação scripts/deepseek-web.mjs (Playwright CDP) + plugin rowser habilitado no OpenClaw para consultar https://chat.deepseek.com.
 - Tornado o **Quality Gate >= 9/10** uma exigência obrigatória em SOUL.md (ia-first e jarvis) e no núcleo de jarvis-orchestrator.mjs (inclusive no fluxo hasTools), removendo a skill opcional quality-gate-9-10.
@@ -31,6 +32,7 @@
 ## [2026-12-16] — Implantação Inicial e Homologação
 - Implantação base no `<HOSTNAME>`: OpenCode `v2.5.1` (`4096`), FreeLM `v0.7.2` (`4000`, `freelm-server.mjs`), OpenClaw `2026.12.13`, Tailscale Unattended e tarefas `MiniPC-AI-*`.
 - Adotado protocolo permanente `TERMINAL-60` (teto rígido de `300s`) e política `R$ 0` em `C:\ProgramData\opencode\opencode.json`.
+
 
 
 

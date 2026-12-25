@@ -1,10 +1,29 @@
 import { chromium } from 'playwright';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const args = process.argv.slice(2);
-const forceNewChat = args.includes('--new');
-const prompt = args.filter(a => a !== '--new').join(' ').trim();
+const rawArgs = process.argv.slice(2);
+let forceNewChat = false;
+const filesToAttach = [];
+const promptParts = [];
+
+for (let i = 0; i < rawArgs.length; i++) {
+  const a = rawArgs[i];
+  if (a === '--new') {
+    forceNewChat = true;
+  } else if (a === '--file' && i + 1 < rawArgs.length) {
+    filesToAttach.push(rawArgs[++i]);
+  } else {
+    promptParts.push(a);
+  }
+}
+
+let prompt = promptParts.join(' ').trim();
+if (!prompt && filesToAttach.length > 0) {
+  prompt = 'Analise os arquivos .md anexados e forneca os proximos passos.';
+}
 if (!prompt) {
-  console.error('Uso: node C:\\ai-server\\scripts\\deepseek-web.mjs [--new] "<prompt>"');
+  console.error('Uso: node C:\\ai-server\\scripts\\deepseek-web.mjs [--new] [--file caminho.md] "<prompt>"');
   process.exit(1);
 }
 
@@ -16,6 +35,54 @@ async function startNewChat(page) {
   } else {
     await page.goto('https://chat.deepseek.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
   }
+}
+
+async function inspectAndRecoverPage(page) {
+  // 1. Dismiss benign modals/popups if any
+  const dismissBtn = page.locator('button:has-text("Entendi"), button:has-text("Got it"), button:has-text("Fechar"), button:has-text("Close")').first();
+  if (await dismissBtn.isVisible({ timeout: 500 }).catch(() => false)) {
+    await dismissBtn.click().catch(() => {});
+    await page.waitForTimeout(400);
+  }
+
+  // 2. Click "Tentar novamente" / "Try again" / "Retry" / "Regenerate" if visible
+  const retryBtn = page.locator(
+    'button:has-text("Tentar novamente"), button:has-text("Try again"), button:has-text("Retry"), button:has-text("Regenerate"), button:has-text("Regenerar"), [aria-label*="Try again"], [aria-label*="Tentar novamente"], [aria-label*="Regenerate"]'
+  ).first();
+  if (await retryBtn.isVisible({ timeout: 500 }).catch(() => false)) {
+    await retryBtn.click().catch(() => {});
+    return 'clicked_retry';
+  }
+
+  // 3. Check page text for conversation limit / busy / login state
+  const bodyText = (await page.locator('body').innerText().catch(() => '')).slice(-1000);
+  if (/sign in|log in|entrar|fazer login|captcha|verify you are human/i.test(bodyText) && !(await page.locator('textarea').first().isVisible({ timeout: 500 }).catch(() => false))) {
+    return 'needs_login';
+  }
+  if (/conversation.*(long|limit)|reach(ed)?.*limit|too many messages/i.test(bodyText)) {
+    return 'hit_limit';
+  }
+  if (/server is busy|network error|something went wrong|ocorreu um erro/i.test(bodyText)) {
+    return 'transient_error';
+  }
+  return 'none';
+}
+
+async function attachMarkdownFiles(page, filePaths) {
+  if (!filePaths.length) return '';
+  const validFiles = filePaths.map(f => path.resolve(f)).filter(f => fs.existsSync(f));
+  if (!validFiles.length) return '';
+
+  const fileInput = page.locator('input[type="file"]').first();
+  if (await fileInput.count().catch(() => 0) > 0) {
+    await fileInput.setInputFiles(validFiles);
+    await page.waitForTimeout(1200);
+    return '';
+  }
+
+  // Fallback if file input is unavailable in DOM: embed .md content directly
+  const inline = validFiles.map(f => `\n\n--- Arquivo: ${path.basename(f)} ---\n${fs.readFileSync(f, 'utf8').slice(0, 6000)}`).join('');
+  return inline;
 }
 
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
@@ -33,37 +100,59 @@ try {
   const msgSelector = '.ds-markdown';
   let beforeCount = await page.locator(msgSelector).count();
 
-  // Auto-start a fresh conversation if requested or if current chat already has >= 12 blocks (avoids context/turn limits)
   if (forceNewChat || beforeCount >= 12) {
     await startNewChat(page);
     beforeCount = await page.locator(msgSelector).count();
   }
 
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
     const input = page.locator('textarea').first();
     try {
       await input.waitFor({ state: 'visible', timeout: 8000 });
     } catch {
-      console.error('NEEDS_LOGIN: Faça login manualmente em https://chat.deepseek.com na janela do Chromium.');
-      process.exit(2);
+      const state = await inspectAndRecoverPage(page);
+      if (state === 'needs_login') {
+        console.error('NEEDS_LOGIN: Faça login manualmente em https://chat.deepseek.com na janela do Chromium.');
+        process.exit(2);
+      }
+      if (attempt < 3) {
+        await startNewChat(page);
+        beforeCount = await page.locator(msgSelector).count();
+        continue;
+      }
+      throw new Error('Campo de texto do DeepSeek não encontrado.');
     }
 
+    const inlineFallback = await attachMarkdownFiles(page, filesToAttach);
+    const fullPrompt = inlineFallback ? `${prompt}${inlineFallback}` : prompt;
+
     await input.click();
-    await input.fill(prompt);
+    await input.fill(fullPrompt);
     await page.keyboard.press('Enter');
 
     const deadline = Date.now() + 120000;
     let lastText = '';
     let stableMs = 0;
-    let hitLimit = false;
+    let needRestart = false;
 
     while (Date.now() < deadline) {
       await page.waitForTimeout(700);
-      const bodyText = await page.locator('body').innerText().catch(() => '');
-      if (/conversation.*(long|limit)|reach(ed)?.*limit|new chat|too many messages/i.test(bodyText.slice(-600)) && attempt === 1) {
-        hitLimit = true;
+
+      const recovery = await inspectAndRecoverPage(page);
+      if (recovery === 'needs_login') {
+        console.error('NEEDS_LOGIN: Faça login manualmente em https://chat.deepseek.com.');
+        process.exit(2);
+      }
+      if (recovery === 'clicked_retry') {
+        lastText = '';
+        stableMs = 0;
+        continue;
+      }
+      if (recovery === 'hit_limit' || (recovery === 'transient_error' && !lastText)) {
+        needRestart = true;
         break;
       }
+
       const count = await page.locator(msgSelector).count();
       if (count > beforeCount) {
         const allTexts = await page.locator(msgSelector).allInnerTexts().catch(() => []);
@@ -81,7 +170,7 @@ try {
       }
     }
 
-    if (hitLimit) {
+    if (needRestart && attempt < 3) {
       await startNewChat(page);
       beforeCount = await page.locator(msgSelector).count();
       continue;
@@ -91,7 +180,7 @@ try {
       process.exit(0);
     }
   }
-  throw new Error('Timeout ou limite atingido aguardando resposta do DeepSeek Web.');
+  throw new Error('Falha ao obter resposta do DeepSeek Web após tentativas de recuperação.');
 } finally {
   await browser.close();
 }
