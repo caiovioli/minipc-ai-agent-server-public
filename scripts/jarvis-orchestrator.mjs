@@ -31,6 +31,7 @@ function loadEnvVar(name) {
 }
 const FREELM_KEY = loadEnvVar('FREELM_SERVER_KEY');
 const GATEWAY_PW = loadEnvVar('OPENCLAW_GATEWAY_PASSWORD');
+let lastActiveConvSlug = 'conversa-jarvis';
 
 function makeDownloadUrl(absPath) {
   try {
@@ -782,16 +783,20 @@ const server = http.createServer(async (req, res) => {
       .replace(/^-+|-+$/g, '')
       .slice(0, 42);
 
-    const extractConversationSlug = (reqBody, rawText, fallbackText) => {
+    const extractConversationSlug = (reqBody, rawText, fallbackText, allowFallbackActive = false) => {
       const labelMatch = String(rawText || '').match(/"(?:conversationLabel|sessionTitle|topic|label)"\s*:\s*"([^"]{3,80})"/i);
       const rawCandidate = reqBody?.conversation_label || reqBody?.session_title || labelMatch?.[1] || '';
       let slug = toSlug(rawCandidate);
       if (!slug || /^(main|chat|default|webchat|session|openclaw|continue)$/.test(slug)) {
         slug = toSlug(fallbackText);
       }
-      return slug || 'conversa-jarvis';
+      if ((!slug || /^(continue|ok|sim|nao|faz)$/.test(slug)) && allowFallbackActive && lastActiveConvSlug) {
+        return lastActiveConvSlug;
+      }
+      if (slug) lastActiveConvSlug = slug;
+      return slug || lastActiveConvSlug || 'conversa-jarvis';
     };
-    let convSlug = extractConversationSlug(body, lastUserRaw, cleanObjective);
+    let convSlug = extractConversationSlug(body, lastUserRaw, cleanObjective, lastMsg?.role === 'tool');
 
     const buildConversationTranscript = (allMsgs) => {
       const lines = [];
@@ -1107,7 +1112,16 @@ const server = http.createServer(async (req, res) => {
     // When OpenClaw sends native tool definitions, enforce mandatory >= 9/10 gate and try FreeLM first; fail over to online GPU workers
     if (hasTools) {
       const startedTools = Date.now();
-      const gateMsg = { role: 'system', content: 'EXIGÊNCIA OBRIGATÓRIA DE AVANÇO: antes de executar cada ferramenta/comando, valide fatos e sintaxe (use busca web se necessário) e garanta confiança >= 9/10.' };
+      const gateMsg = {
+        role: 'system',
+        content: [
+          'EXIGÊNCIAS OBRIGATÓRIAS DE AVANÇO E ENTREGA:',
+          '1) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
+          '2) PROIBIDO fazer git push antes de validar sintaxe + auditar o arquivo completo no DeepSeek (deepseek-web.mjs) com nota > 9/10 (até 10 ciclos) e salvar *-deepseek-review.md.',
+          '3) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
+          '4) Sempre exiba links clicáveis de download na resposta final.'
+        ].join(' ')
+      };
       const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];
       const gatedBody = { ...body, messages: [...extraMsgs, ...msgs] };
       const pipeUpstream = async (upRes, nodeName, provName, modelName) => {
