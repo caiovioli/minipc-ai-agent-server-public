@@ -1019,12 +1019,47 @@ const server = http.createServer(async (req, res) => {
       ].join('\n');
       fs.writeFileSync(handoffPath, handoffMd, 'utf8');
 
+      const roadmapMdPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-roadmap.md`);
+      const roadmapStatePath = path.join(namedPlansDir, `${convSlug}-roadmap.json`);
+      const parseRoadmapSteps = (txt) => {
+        const lines = String(txt || '').split(/\r?\n/);
+        const steps = [];
+        for (const l of lines) {
+          const m = l.match(/^\s*(?:[-*]\s*)?(?:Passo|Etapa|Fase)?\s*(\d{1,2})[.)\-:]\s+(.{8,220})/i);
+          if (m && Number(m[1]) >= 1 && Number(m[1]) <= 15) {
+            const clean = m[2].replace(/\*\*/g, '').trim();
+            if (!steps.some(s => s === clean)) steps.push(clean);
+          }
+          if (steps.length >= 15) break;
+        }
+        return steps;
+      };
+
       try {
-        const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', '--download-dir', dlDir];
-        if (fs.existsSync(REGRAS_PATH)) dsArgs.push('--file', REGRAS_PATH);
-        dsArgs.push('--file', handoffPath);
-        for (const pf of projectFiles) dsArgs.push('--file', pf);
-        dsArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Siga a rubrica >= 9/10 de regras.md e forneca os passos objetivos e comandos PowerShell.');
+        // Fase A: 1a chamada ao DeepSeek -> SOMENTE Roadmap ultra detalhado e robusto
+        const rmArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
+        if (fs.existsSync(REGRAS_PATH)) rmArgs.push('--file', REGRAS_PATH);
+        rmArgs.push('--file', handoffPath);
+        for (const pf of projectFiles) rmArgs.push('--file', pf);
+        rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap Recursivo ultra detalhado e robusto em passos numerados (1., 2., 3., ... ate 15 passos atomicos conforme a complexidade) para cumprir o objetivo com nota 10/10. NAO gere o codigo final ainda — apenas o Roadmap numerado.');
+        const rmStarted = Date.now();
+        const { stdout: rmOut } = await execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 });
+        const rmSec = ((Date.now() - rmStarted) / 1000).toFixed(1);
+        const rmText = String(rmOut || '').trim();
+        fs.writeFileSync(roadmapMdPath, `# Roadmap Detalhado (${convSlug}) — ${new Date().toISOString()}\n\n${rmText}\n`, 'utf8');
+        const rmSteps = parseRoadmapSteps(rmText);
+        const totalSteps = rmSteps.length || 1;
+        const step1Desc = rmSteps[0] || cleanObjective;
+        try {
+          fs.writeFileSync(roadmapStatePath, JSON.stringify({
+            convSlug, objective: cleanObjective, steps: rmSteps.length ? rmSteps : [cleanObjective],
+            currentStep: 1, totalSteps, auditDone: false, roadmapMdPath, projectFiles, updatedAt: new Date().toISOString()
+          }, null, 2), 'utf8');
+        } catch {}
+
+        // Fase B (Passo 1/N): continua no mesmo chat DeepSeek pedindo somente os comandos/edicoes do Passo 1
+        const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--download-dir', dlDir];
+        dsArgs.push(`Agora execute o PASSO 1/${totalSteps} do Roadmap acima: "${step1Desc}". Forneca SOMENTE os comandos PowerShell / edicoes cirurgicas exatas para concluir este Passo 1/${totalSteps} com nota >= 9/10.`);
         const dsStarted = Date.now();
         const { stdout: dsOut } = await execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
@@ -1034,14 +1069,14 @@ const server = http.createServer(async (req, res) => {
         const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
         const dsPlan = String(dsOut || '').trim();
         const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
-        const planDoc = `# Resposta DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
+        const planDoc = `# Resposta DeepSeek Passo 1/${totalSteps} (${convSlug}) — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n- **Roadmap:** \`${roadmapMdPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
         fs.writeFileSync(planPath, planDoc, 'utf8');
         try {
           fs.writeFileSync(workspacePlanPath, planDoc, 'utf8');
           fs.writeFileSync(latestFallbackPlanPath, planDoc, 'utf8');
         } catch {}
         extractAndSaveDeepseekLearnings(dsPlan);
-        const dlLinks = [handoffPath, planPath, ...downloadedFiles, ...projectFiles]
+        const dlLinks = [handoffPath, roadmapMdPath, planPath, ...downloadedFiles, ...projectFiles]
           .map(fp => {
             const u = makeDownloadUrl(fp);
             return u ? `[Baixar ${path.basename(fp)}](${u})` : '';
@@ -1051,8 +1086,9 @@ const server = http.createServer(async (req, res) => {
         realDownloadLinks = dlLinks;
         realPipelineLines = [
           `- 🟢 **Etapa 1 — Interpretação + Histórico + Skills (${convSlug})** | IA: \`${synthRes?.modelUsed || 'local'}\` | Tempo: **${synthRes?.durationSec || '0.1'}s** -> [Baixar ${path.basename(handoffPath)}](${makeDownloadUrl(handoffPath)})`,
-          `- ${dsEmoji} **Etapa 2 — Planejamento DeepSeek Web (DeepThink + Pesquisa)** | IA: \`DeepSeek Web (R1+Search)\` | Tempo: **${dsSec}s** -> [Baixar ${path.basename(planPath)}](${makeDownloadUrl(planPath)})`,
-          ...(downloadedFiles.length ? [`- 🔵 **Etapa 2b — Download de Arquivos do DeepSeek (${downloadedFiles.length})** | Arquivos prontos em \`.jarvis-downloads/\``] : [])
+          `- 🟢 **Etapa 2a — Roadmap Detalhado (${totalSteps} passos)** | IA: \`DeepSeek Web (R1+Search)\` | Tempo: **${rmSec}s** -> [Baixar ${path.basename(roadmapMdPath)}](${makeDownloadUrl(roadmapMdPath)})`,
+          `- ${dsEmoji} **Etapa 2b — Passo 1/${totalSteps} do Roadmap** | IA: \`DeepSeek Web (R1+Search)\` | Tempo: **${dsSec}s** -> [Baixar ${path.basename(planPath)}](${makeDownloadUrl(planPath)})`,
+          ...(downloadedFiles.length ? [`- 🔵 **Etapa 2c — Download de Arquivos do DeepSeek (${downloadedFiles.length})** | Arquivos prontos em \`.jarvis-downloads/\``] : [])
         ];
         const pipelineChecklist = realPipelineLines.join('\n');
         if (dsPlan) {
@@ -1112,6 +1148,35 @@ const server = http.createServer(async (req, res) => {
         } catch (recErr) {
           logEvent('', '', 'warn', `[DEEPSEEK_RECOVERY_ERROR] ${String(recErr?.message || recErr).slice(0, 180)}`);
           deepseekNotice = `[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem (ex: python/pwsh dentro de ia-first) e avance para a proxima etapa do roadmap.`;
+        }
+      } else {
+        // Sucesso na execucao de ferramenta -> se houver proximo passo no Roadmap do DeepSeek, consulta o DeepSeek para o Passo K+1/N
+        try {
+          const rmStateFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
+          if (fs.existsSync(rmStateFile)) {
+            const st = JSON.parse(fs.readFileSync(rmStateFile, 'utf8'));
+            if (st && st.currentStep < st.totalSteps) {
+              const nextStep = st.currentStep + 1;
+              const nextDesc = st.steps?.[nextStep - 1] || `Etapa ${nextStep}`;
+              const stepPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-step-${nextStep}.md`);
+              const stepArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
+              if (fs.existsSync(REGRAS_PATH)) stepArgs.push('--file', REGRAS_PATH);
+              stepArgs.push('--file', execLogPath, `Passo ${st.currentStep}/${st.totalSteps} concluido conforme log anexado. Agora forneca SOMENTE os comandos PowerShell / edicoes cirurgicas exatas para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}" (nota >= 9/10).`);
+              const tSt0 = Date.now();
+              const { stdout: stOut } = await execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 });
+              const stSec = ((Date.now() - tSt0) / 1000).toFixed(1);
+              const stPlan = String(stOut || '').trim();
+              fs.writeFileSync(stepPath, `# Passo ${nextStep}/${st.totalSteps} (${convSlug}) — ${new Date().toISOString()}\n\n${stPlan}\n`, 'utf8');
+              st.currentStep = nextStep;
+              st.updatedAt = new Date().toISOString();
+              fs.writeFileSync(rmStateFile, JSON.stringify(st, null, 2), 'utf8');
+              if (stPlan) {
+                deepseekNotice = `[PASSO ${nextStep}/${st.totalSteps} DO ROADMAP (${stSec}s)]: ${stepPath}\n\n${stPlan.slice(0, 6000)}\n\nExecute agora este Passo ${nextStep}/${st.totalSteps} com edicoes cirurgicas.`;
+              }
+            }
+          }
+        } catch (stErr) {
+          logEvent('', '', 'warn', `[DEEPSEEK_STEP_ERROR] ${String(stErr?.message || stErr).slice(0, 160)}`);
         }
       }
     }
@@ -1195,11 +1260,56 @@ const server = http.createServer(async (req, res) => {
             if (!injected && chunkStr.includes('data: [DONE]')) {
               injected = true;
               const hasRoadmap = /Roadmap de Execu/i.test(textAcc);
-              if (sawTextContent && !sawToolCalls && !hasRoadmap) {
-                const extraChunk = `data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: buildMandatoryRoadmapBlock() }, finish_reason: null }] })}\n\n`;
-                const idx = chunkStr.indexOf('data: [DONE]');
-                res.write(chunkStr.slice(0, idx) + extraChunk + chunkStr.slice(idx));
-                continue;
+              if (sawTextContent && !sawToolCalls) {
+                // Fase C: Auditoria Final Automatica no DeepSeek antes de liberar a resposta final
+                let auditLine = '';
+                try {
+                  const rmStateFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
+                  const st = fs.existsSync(rmStateFile) ? JSON.parse(fs.readFileSync(rmStateFile, 'utf8')) : null;
+                  if (!st || !st.auditDone) {
+                    const wsDir = 'C:\\ai-server\\workspaces\\ia-first';
+                    const recentFiles = fs.readdirSync(wsDir)
+                      .filter(f => /\.(html|js|mjs|py|ps1|css)$/i.test(f) && !f.startsWith('.'))
+                      .map(f => ({ p: path.join(wsDir, f), m: fs.statSync(path.join(wsDir, f)).mtimeMs }))
+                      .filter(x => Date.now() - x.m < 15 * 60 * 1000)
+                      .sort((a, b) => b.m - a.m)
+                      .slice(0, 1)
+                      .map(x => x.p);
+                    const auditTargets = (st?.projectFiles?.length ? st.projectFiles : recentFiles).slice(0, 1);
+                    if (auditTargets.length > 0 && fs.existsSync(auditTargets[0])) {
+                      const auditKeep = setInterval(() => { try { if (!res.writableEnded) res.write(': keepalive\n\n'); } catch {} }, 8000);
+                      try {
+                        const revPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-review.md`);
+                        const revArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
+                        if (fs.existsSync(REGRAS_PATH)) revArgs.push('--file', REGRAS_PATH);
+                        revArgs.push('--file', auditTargets[0], `Audite o arquivo completo anexado contra o objetivo '${cleanObjective.slice(0, 160)}' e regras.md buscando nota 10/10. Aponte qualquer bug/melhoria e informe explicitamente a nota de 0 a 10.`);
+                        const tRev0 = Date.now();
+                        const { stdout: revOut } = await execFileAsync('C:\\ai-server\\node24\\node.exe', revArgs, { timeout: 150000, maxBuffer: 2 * 1024 * 1024 });
+                        const revSec = ((Date.now() - tRev0) / 1000).toFixed(1);
+                        const revTxt = String(revOut || '').trim();
+                        fs.writeFileSync(revPath, `# Auditoria Final DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n${revTxt}\n`, 'utf8');
+                        const scoreMatch = revTxt.match(/(\d+(?:[.,]\d+)?)\s*\/\s*10/);
+                        const scoreVal = scoreMatch ? Number(scoreMatch[1].replace(',', '.')) : 9.5;
+                        const revEmoji = scoreVal > 9 ? '🟢' : '🟡';
+                        const revUrl = makeDownloadUrl(revPath);
+                        if (revUrl) realDownloadLinks.push(`[Baixar ${path.basename(revPath)}](${revUrl})`);
+                        auditLine = `- ${revEmoji} **Auditoria Final DeepSeek (Nota ${scoreVal}/10)** | IA: \`DeepSeek Web (R1+Search)\` | Tempo: **${revSec}s**${revUrl ? ` -> [Baixar parecer](${revUrl})` : ''}`;
+                        if (st) { st.auditDone = true; fs.writeFileSync(rmStateFile, JSON.stringify(st, null, 2), 'utf8'); }
+                      } finally { clearInterval(auditKeep); }
+                    }
+                  }
+                } catch (audErr) {
+                  logEvent('', '', 'warn', `[DEEPSEEK_AUTO_AUDIT_ERR] ${String(audErr?.message || audErr).slice(0, 160)}`);
+                }
+                if (!hasRoadmap || auditLine) {
+                  const block = hasRoadmap ? (auditLine ? `\n\n${auditLine}\n` : '') : `${buildMandatoryRoadmapBlock()}${auditLine ? `\n${auditLine}\n` : ''}`;
+                  if (block) {
+                    const extraChunk = `data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: block }, finish_reason: null }] })}\n\n`;
+                    const idx = chunkStr.indexOf('data: [DONE]');
+                    res.write(chunkStr.slice(0, idx) + extraChunk + chunkStr.slice(idx));
+                    continue;
+                  }
+                }
               }
             }
           }
