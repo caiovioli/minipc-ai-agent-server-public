@@ -909,8 +909,8 @@ const server = http.createServer(async (req, res) => {
         '(descreva o objetivo completo inferido da conversa)',
         '### O Que Já Foi Feito',
         '(liste arquivos, comandos, decisões e resultados já obtidos)',
-        '### Roadmap de Execução em Etapas Pequenas',
-        '(fragmente o restante do objetivo em 3 a 6 etapas curtas, sequenciais e verificáveis)',
+        '### Roadmap Recursivo de Execução (Macro -> Sub-etapas -> Micro-passos)',
+        '(quebre o objetivo em Fases Macro [1, 2, 3], cada fase em Sub-etapas [1.1, 1.2] e cada sub-etapa em Micro-passos atômicos [1.1.1, 1.1.2] executáveis e verificáveis)',
         '### Ponto Atual / Pendências',
         '(onde parou e o que o usuário está pedindo agora)',
         '### Skills Superpowers / Ponytails Aplicáveis',
@@ -1068,7 +1068,7 @@ const server = http.createServer(async (req, res) => {
             '',
             dsPlan.slice(0, 12000),
             '',
-            `INSTRUCAO ANTI-PARADA E ROADMAP POR ETAPAS: NAO pare diante de erros ou respostas incompletas. Interprete o que ja foi entregue ate aqui, fragmente o restante em um roadmap de etapas pequenas e avance uma etapa por vez com edicoes cirurgicas localizadas. Crie/clone novos projetos sempre dentro de C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>. Leia ${workspacePlanPath} se precisar ver o restante.`,
+            `INSTRUCAO ANTI-PARADA E ROADMAP RECURSIVO: NAO pare diante de erros ou respostas incompletas. Para TUDO o que for fazer, elabore Roadmap Recursivo multi-nivel (Macro-Fases -> Sub-etapas -> Micro-passos atomicos 1 -> 1.1 -> 1.1.1) e avance um micro-passo por vez com edicoes cirurgicas localizadas. Crie/clone novos projetos sempre dentro de C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>. Leia ${workspacePlanPath} se precisar ver o restante.`,
             `EXIBICAO OBRIGATORIA NA RESPOSTA AO USUARIO: Alem da resposta principal, SEMPRE inclua no final usando emojis com cores (🟢 concluido, 🟡 parcial/em andamento, 🔵 informativo, 🔴 falha contornada, ⚪ pendente): (1) "## 🗺️ Roteiro e Etapas Executadas" copiando [METRICAS_REAIS_JARVIS] e acrescentando as etapas que voce executou com qual IA/modelo e tempo aproximado (Execucao, Auditoria, GitHub); (2) "## 🚀 Roadmap de Execucao" detalhado com todas as etapas fragmentadas do objetivo, emoji de cor, IA usada e tempo; (3) "## 📦 Arquivos Gerados" com links clicaveis [Baixar <nome>](url) de [LINKS DE DOWNLOAD NA CONVERSA] e GitHub.`,
             `REGRA OBRIGATORIA DE AUDITORIA PRE-ENTREGA (SINTAXE + ARQUIVO COMPLETO + ATE 10 CICLOS, ACEITE > 9/10): Antes de responder que esta pronto: (1) verifique erros de sintaxe (node --check / py_compile / validacao HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) envie o ARQUIVO COMPLETO ja editado para auditoria no DeepSeek: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_COMPLETO_EDITADO> "Audite o arquivo completo editado contra o objetivo '${cleanObjective.slice(0, 180)}' e regras.md buscando nota 10/10. Aponte qualquer bug ou melhoria e de uma nota de 0 a 10. So aprove se > 9/10." Salve em ${HANDOFFS_DIR}\\${tsTag}-${convSlug}-deepseek-review.md; (3) se a nota for <= 9/10 ou houver melhorias sugeridas, aplique-as cirurgicamente, revalide sintaxe e repita a auditoria — limitado a no maximo 10 ciclos. Apos nota > 9/10, publique em repositorio GitHub PUBLICO (--public) com link externo (GitHub Pages se HTML) + logs (${HANDOFFS_DIR}) + docs.`
           ].join('\n');
@@ -1141,7 +1141,7 @@ const server = http.createServer(async (req, res) => {
         role: 'system',
         content: [
           'EXIGÊNCIAS OBRIGATÓRIAS DE AVANÇO E ENTREGA:',
-          '1) NUNCA pare por erros de ferramenta/rede: interprete o que já foi entregue no workspace, fragmente o restante em um roadmap de etapas pequenas (3-6 passos) e contorne o erro avançando etapa por etapa.',
+          '1) NUNCA pare por erros de ferramenta/rede: para TUDO o que for fazer, quebre em Roadmap Recursivo (Macro -> Sub-etapas -> Micro-passos atômicos 1 -> 1.1 -> 1.1.1), interprete o que já foi entregue e avance um micro-passo por vez.',
           '2) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
           '3) PROIBIDO fazer git push antes de validar sintaxe + auditar o arquivo completo no DeepSeek (deepseek-web.mjs) com nota > 9/10 (até 10 ciclos) e salvar *-deepseek-review.md.',
           '4) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
@@ -1175,7 +1175,7 @@ const server = http.createServer(async (req, res) => {
             `- 🟢 **Etapa 3 — Execução / Resposta Final** | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**`
           ].join('\n');
           const dls = realDownloadLinks.length ? `\n\n## 📦 Arquivos Gerados e Downloads\n- ${realDownloadLinks.join('\n- ')}` : '';
-          return `\n\n---\n\n## 🗺️ Roteiro e Etapas Executadas\n${steps}\n\n## 🚀 Roadmap de Execução\n- 🟢 **Passo 1 — Interpretação e Contexto** | IA: \`${provName}/${modelName}\`\n- 🟢 **Passo 2 — Execução / Desenvolvimento** | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**\n- 🔵 **Passo 3 — Verificação & Entrega** | IA: \`jarvis/auto\`${dls}\n`;
+          return `\n\n---\n\n## 🗺️ Roteiro e Etapas Executadas\n${steps}\n\n## 🚀 Roadmap de Execução (Multi-Nível)\n- 🟢 **1. Planejamento & Contexto**\n  - 🟢 **1.1** Interpretação do prompt + histórico + skills | IA: \`jarvis/auto\`\n    - 🟢 **1.1.1** Geração de handoff/roadmap e despacho | IA: \`${provName}/${modelName}\`\n- 🟢 **2. Execução & Desenvolvimento**\n  - 🟢 **2.1** Processamento e execução de ferramentas | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**\n    - 🟢 **2.1.1** Aplicação cirúrgica e verificação | IA: \`${provName}/${modelName}\`\n- 🔵 **3. Validação & Entrega**\n  - 🔵 **3.1** Checagem final e exibição de links | IA: \`jarvis/auto\`${dls}\n`;
         };
         while (true) {
           const { value, done } = await reader.read();
@@ -1272,7 +1272,7 @@ const server = http.createServer(async (req, res) => {
                     keep_alive: 0,
                     max_tokens: 450,
                     messages: [
-                      { role: 'system', content: 'Voce e o estagio de raciocinio da Avell. Gere um plano objetivo em etapas curtas (sem tool_calls) incluindo: (1) salvar em C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>; (2) validar sintaxe; (3) rodar auditoria no DeepSeek (deepseek-web.mjs) com o arquivo completo ate nota > 9/10 antes de git push; (4) publicar em repo PUBLICO na branch main com README.md, logs .md e GitHub Pages.' },
+                      { role: 'system', content: 'Voce e o estagio de raciocinio da Avell. Gere um Roadmap Recursivo (1 -> 1.1 -> 1.1.1, sem tool_calls) com micro-passos objetivos incluindo: (1) salvar em C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>; (2) validar sintaxe; (3) rodar auditoria no DeepSeek (deepseek-web.mjs) com o arquivo completo ate nota > 9/10 antes de git push; (4) publicar em repo PUBLICO na branch main com README.md, logs .md e GitHub Pages.' },
                       { role: 'user', content: cleanObjective }
                     ]
                   }),

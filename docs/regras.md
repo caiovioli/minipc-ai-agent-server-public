@@ -48,7 +48,7 @@ Para o Jarvis considerar sua resposta aprovada (**nota >= 9/10**), cumpra todos 
 ### Estrutura Esperada da Resposta (e da Entrega Final ao Usuário)
 Toda resposta final ao usuário deve conter, além da resposta principal:
 1. **`## 🗺️ Roteiro e Etapas Executadas`** com emojis de status colorido (`🟢` concluído, `🟡` parcial/em andamento, `🔵` informativo, `🔴` falha com contorno, `⚪` pendente), mostrando **qual IA/modelo processou e o tempo real** de cada etapa (Handoff/Skills -> DeepSeek Web -> Execução/Failover -> Auditoria -> GitHub).
-2. **`## 🚀 Roadmap de Execução`** detalhado (3 a 6 etapas fragmentadas do objetivo, cada uma com emoji colorido `🟢`/`🟡`/`⚪`, IA responsável e tempo gasto).
+2. **`## 🚀 Roadmap Recursivo de Execução (Multi-Nível: Macro -> Sub-etapas -> Micro-passos)`** obrigatório para **tudo** o que for fazer: quebre cada macro-fase em sub-etapas e cada sub-etapa em micro-passos atômicos executáveis (`1 -> 1.1 -> 1.1.1`), cada um com emoji colorido (`🟢`/`🟡`/`🔵`/`🔴`/`⚪`), IA responsável e tempo gasto.
 3. **`## 📦 Arquivos Gerados e Downloads`** (todos os `.md` e arquivos do projeto com links clicáveis `/dl` e GitHub).
 - Na resposta técnica do DeepSeek: `## 🚀 Roadmap de Execução`, `## Plano Objetivo`, `## Comandos PowerShell`, `## Verificação`, `## Nota de Confiança` (`X/10`), `## Aprendizados para regras.md` *(opcional, 1-2 bullets curtos)*.
 
