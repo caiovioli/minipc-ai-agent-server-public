@@ -97,14 +97,37 @@ async function attachMarkdownFiles(page, filePaths) {
 
   const fileInput = page.locator('input[type="file"]').first();
   if (await fileInput.count().catch(() => 0) > 0) {
-    await fileInput.setInputFiles(validFiles);
-    const firstName = path.basename(validFiles[0]);
-    await page.locator(`text=${firstName}`).first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
-    await page.waitForTimeout(2000);
-    return '';
+    // Envia todos os arquivos e aguarda TODOS aparecerem e finalizarem o upload (ate 25s)
+    try {
+      await fileInput.setInputFiles(validFiles);
+      const upDeadline = Date.now() + 25000;
+      while (Date.now() < upDeadline) {
+        let allVisible = true;
+        for (const f of validFiles) {
+          const name = path.basename(f);
+          const vis = await page.locator(`text=${name}`).first().isVisible({ timeout: 400 }).catch(() => false);
+          if (!vis) { allVisible = false; break; }
+        }
+        const stillUploading = await page.locator('[class*="loading"], [class*="spinner"], [aria-label*="Uploading"], [aria-label*="Enviando"]').first().isVisible({ timeout: 200 }).catch(() => false);
+        if (allVisible && !stillUploading) {
+          await page.waitForTimeout(1200);
+          return '';
+        }
+        await page.waitForTimeout(700);
+      }
+    } catch {}
+
+    // Fallback se upload multiplo demorar/falhar: anexa apenas os 2 principais (regras + handoff) e manda os demais inline
+    try {
+      const core = validFiles.slice(0, 2);
+      await fileInput.setInputFiles(core);
+      await page.waitForTimeout(2500);
+      const extraInline = validFiles.slice(2).map(f => `\n\n--- Arquivo: ${path.basename(f)} ---\n${fs.readFileSync(f, 'utf8').slice(0, 6000)}`).join('');
+      return extraInline;
+    } catch {}
   }
 
-  // Fallback if file input is unavailable in DOM: embed .md content directly
+  // Fallback if file input is unavailable in DOM: embed content directly
   const inline = validFiles.map(f => `\n\n--- Arquivo: ${path.basename(f)} ---\n${fs.readFileSync(f, 'utf8').slice(0, 6000)}`).join('');
   return inline;
 }
@@ -184,6 +207,13 @@ try {
     await input.click();
     await input.fill(fullPrompt);
     await page.keyboard.press('Enter');
+    // Garante que o Enter enviou (caso upload ainda estivesse finalizando, reenvia ate 3x)
+    for (let s = 0; s < 3; s++) {
+      await page.waitForTimeout(1500);
+      const rem = await input.inputValue().catch(() => '');
+      if (!rem || !rem.trim()) break;
+      await page.keyboard.press('Enter').catch(() => {});
+    }
 
     const deadline = Date.now() + 90000;
     let lastText = '';
