@@ -22,11 +22,11 @@
 | **OpenClaw Gateway** | `2026.12.13 (f3484c0)` (`C:\ai-server\bin\openclaw.cmd`) | `0.0.0.0:7753` (HTTPS TLS) | Running (`MiniPC-AI-OpenClaw`) | Primary multi-agent gateway, Control UI, agents `main` & `jarvis` |
 | **OpenCode Server** | `v2.5.1` (`C:\ai-server\bin\opencode.exe`) | `0.0.0.0:4096` (HTTP Basic Auth) | Running (`MiniPC-AI-OpenCode`) | Web UI + API v2 + multi-session PowerShell execution |
 | **FreeLM Router** | `v0.7.2` + `scripts/freelm-server.mjs` | `127.0.0.1:4000` (Bearer Auth) | Running (`MiniPC-AI-FreeLM`) | Local OpenAI-compatible (`/v1`) free-tier router (Kilo + OVHcloud) |
-| **AVELL SSH Tunnel** | `ssh.exe` (`-L 127.0.0.1:11435:127.0.0.1:11434`) | `127.0.0.1:11435` | Running (`MiniPC-AI-AVELL-Tunnel`) | Forwards to `avell@<AVELL_LAN_IP>:11434` (16 Ollama models configured) |
+| **AVELL SSH Tunnel** | `ssh.exe` (`-L 127.0.0.1:11435:127.0.0.1:11434`) | `127.0.0.1:11435` | Running (`MiniPC-AI-AVELL-Tunnel`) | Forwards to `<AVELL_USER>@<AVELL_LAN_IP>:11434` (16 Ollama models configured) |
 | **LIAN-LI SSH Tunnel** | `sshd` / tunnel | `127.0.0.1:11436` | Listening | `ollama-2060` (`nemotron-3-nano:4b`, `qwen3.5:4b`) |
-| **Command Center (`/cc`)** | `scripts/command-center-server.mjs` | `127.0.0.1:7754` (sob demanda) | Tailscale Funnel `/cc` (não escutando em idle) | Web Command Center UI (ver [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md)) |
-| **TOP Command Center (`/top`)** | `scripts/top-command-center-server.mjs` | `127.0.0.1:7755` (sob demanda) | Tailscale Funnel `/top` (não escutando em idle) | Rebuilt Command Center + Jarvis UI (ver [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md)) |
-| **Jarvis Orchestrator** | `scripts/jarvis-orchestrator.mjs` | `127.0.0.1:7756` (sob demanda) | Loopback | Orquestrador autônomo multi-nó (ver [docs/JARVIS.md](docs/JARVIS.md)) |
+| **Command Center (`/cc`)** | `scripts/command-center-server.mjs` | `127.0.0.1:7754` (sob demanda) | Tailscale Funnel `/cc` | Web Command Center UI (ver [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md)) |
+| **TOP Command Center (`/top`)** | `scripts/top-command-center-server.mjs` | `127.0.0.1:7755` | Running (`MiniPC-AI-TopCommandCenter`, `AtStartup`) | Rebuilt Command Center + Jarvis UI (ver [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md)) |
+| **Jarvis Orchestrator** | `scripts/jarvis-orchestrator.mjs` | `127.0.0.1:7756` | Running (`MiniPC-AI-Jarvis`, `AtStartup`) | Orquestrador autônomo multi-nó + `/v1` OpenAI-compatible para OpenClaw (`jarvis/auto`) (ver [docs/JARVIS.md](docs/JARVIS.md)) |
 | **Local Mini-PC Ollama** | `v0.40.22` (`C:\ai-server\ollama\`) | `127.0.0.1:11434` | **SUSPENDED / DISABLED** | Task `MiniPC-AI-Ollama` is `Ready` (not running). **Do NOT start or query port 11434.** |
 
 ---
@@ -98,7 +98,7 @@ A fully redacted snapshot is stored in `config/openclaw.sanitized.json`.
 | **FreeLM Bearer Key** | `C:\ai-server\secrets\.env` | `FREELM_SERVER_KEY` | OpenCode & OpenClaw → FreeLM (`127.0.0.1:4000`) |
 | **OpenClaw Gateway Password** | `C:\ai-server\secrets\.env` & `openclaw.json` | `OPENCLAW_GATEWAY_PASSWORD` | OpenClaw Gateway (`7753`) & Tailscale Funnel |
 | **FreeLM Mode Flags** | `C:\ai-server\secrets\.env` | `FREELM_KEYLESS`, `FREELM_PERSIST` | `freelm-server.mjs` |
-| **AVELL SSH Key** | `C:\Users\<WINDOWS_USER>\.ssh\ai_notebook` | Private key file | `MiniPC-AI-AVELL-Tunnel` (`avell@<AVELL_LAN_IP>`) |
+| **AVELL SSH Key** | `C:\Users\<WINDOWS_USER>\.ssh\<SSH_KEY_NAME>` | Private key file | `MiniPC-AI-AVELL-Tunnel` (`<AVELL_USER>@<AVELL_LAN_IP>`) |
 | **GitHub CLI Auth** | `C:\Users\<WINDOWS_USER>\AppData\Roaming\GitHub CLI\hosts.yml` | Account `caiovioli` | `gh` CLI & `git` credential helper (`topwantedrpg` token is expired/inactive) |
 
 ---
@@ -110,7 +110,7 @@ A fully redacted snapshot is stored in `config/openclaw.sanitized.json`.
 | `MiniPC-AI-OpenClaw` | `Running` | `powershell.exe` → `C:\ai-server\scripts\Start-OpenClaw.ps1` | Loads `.env` and runs `openclaw.cmd gateway run` |
 | `MiniPC-AI-OpenCode` | `Running` | `powershell.exe` → `C:\ai-server\scripts\Start-OpenCode.ps1` | Runs OpenCode Server on `0.0.0.0:4096` |
 | `MiniPC-AI-FreeLM` | `Running` | `powershell.exe` → `C:\ai-server\scripts\Start-FreeLM.ps1` | Runs `freelm-server.mjs` on `127.0.0.1:4000` |
-| `MiniPC-AI-AVELL-Tunnel` | `Running` | `ssh.exe` → `-L 127.0.0.1:11435:127.0.0.1:11434 avell@<AVELL_LAN_IP>` | Persistent SSH tunnel to AVELL Ollama |
+| `MiniPC-AI-AVELL-Tunnel` | `Running` | `ssh.exe` → `-L 127.0.0.1:11435:127.0.0.1:11434 <AVELL_USER>@<AVELL_LAN_IP>` | Persistent SSH tunnel to AVELL Ollama |
 | `MiniPC-AI-Ollama` | `Ready` (Disabled/Idle) | `powershell.exe` → `C:\ai-server\scripts\Start-Ollama.ps1` | Local CPU Ollama (**suspended by owner rule**) |
 
 ### Cron Nativo do OpenClaw (`openclaw cron list`)
@@ -148,6 +148,6 @@ A fully redacted snapshot is stored in `config/openclaw.sanitized.json`.
 
 1. **Local Ollama Suspended:** Never start, query, or test `127.0.0.1:11434` on the Mini-PC.
 2. **Hard 300s / TERMINAL-60 Rule:** No single command may exceed 300s; routine commands should complete within 60s.
-3. **Protected Production/Lab Services:** Never alter `<PROTECTED_GAME_SERVER>`, MariaDB (`127.0.0.1:3307`), `C:\actions-runner`, `C:\<PROTECTED_SERVICE>-Backups`, `<PROTECTED_SERVICE>-*`/`<PROTECTED_LAB>-*` tasks, or the production VPS.
+3. **Protected Production/Lab Services:** Never alter `C:\FiveM`, MariaDB (`127.0.0.1:3307`), `C:\actions-runner`, `C:\TopWanted-Backups`, `TopWanted-*`/`QboxOriginal-*` tasks, or the production VPS.
 4. **Secret Hygiene:** Never read, print, or commit `C:\ai-server\secrets\.env`, `.ssh/` private keys, or `gho_*` tokens.
 

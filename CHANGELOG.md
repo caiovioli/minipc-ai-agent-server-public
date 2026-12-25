@@ -7,6 +7,7 @@
 ## [2026-12-25] — Expansão IA-FIRST & Auditoria Operacional
 - Criados os repositórios `caiovioli/minipc-ai-agent-server-private` e `caiovioli/minipc-ai-agent-server-public` com `IA_FIRST.md` e snapshots sanitizados (`config/openclaw.sanitized.json` / `config/openclaw.example.json`).
 - Adicionados endpoints OpenAI-compatible (`/v1/models`, `/v1/chat/completions`) ao `jarvis-orchestrator.mjs` (`7756`) e registrado `jarvis/auto` como modelo selecionável e padrão no OpenClaw (`openclaw.json`), preservando 100% dos recursos originais do OpenClaw na rota principal `/`.
+- Criadas as tarefas agendadas `MiniPC-AI-Jarvis` e `MiniPC-AI-TopCommandCenter` (`AtStartup`, `pwsh.exe` `7.7.1`, `S4U`, `Highest` via `scripts/Enable-JarvisAutostart.ps1`), atualizado `agent:main:main` para `jarvis/auto` via `sessions.patch` e configurados os atalhos `Win + X` para abrir o Windows Terminal (`wt.exe`) com PowerShell 7.7.1.
 - Expandida documentação técnica em `docs/`: `JARVIS.md`, `COMMAND_CENTER.md`, `AGENTS.md`, `MODELS.md`, `TASKS.md`, `NETWORK.md`, `SECURITY_AUDIT.md`, `BACKUPS.md`, `LOGS.md` e `RUNBOOK.md`.
 - Documentado estado em execução: OpenClaw `2026.12.13` na porta `7753` (TLS), Tailscale Funnel (`/`, `/cc`, `/top`), cron nativo `Memory Dreaming Promotion`, e Ollama local `11434` suspenso.
 

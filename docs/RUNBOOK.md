@@ -70,3 +70,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\ai-server\scripts\Start-J
 3. Para **novo modelo**, adicione o ID em `models.providers.<provedor>.models` no `openclaw.json` (e em `PREFERRED_MODELS` no `jarvis-orchestrator.mjs`, se for usado pelo Jarvis).
 4. Execute `C:\ai-server\bin\openclaw.cmd config validate` e verifique com `openclaw agents list` / `openclaw models list`.
 
+---
+
+## 6. Resetar Override de Modelo de Sessão (`/chat/main`) e `Win + X` PowerShell 7.7
+
+- Se uma sessão existente (ex.: `agent:main:main`) permanecer presa a um modelo anterior por override de usuário, aplique o padrão via RPC:
+  ```powershell
+  C:\ai-server\bin\openclaw.cmd gateway call sessions.patch --params '{\"key\":\"agent:main:main\",\"model\":\"jarvis/auto\"}'
+  ```
+- Os atalhos `Win + X` (`01a` e `02a` em `%LOCALAPPDATA%\Microsoft\Windows\WinX\Group3\`) foram configurados para abrir o Windows Terminal (`wt.exe`, perfil padrão PowerShell 7.7.1) via `cmd.exe /c start "" wt.exe` com hash `PKEY_Winx_Hash` validado (`0xFF7BEB2E`), mantendo backup original em `C:\ai-server\backups\WinX\`.
+
