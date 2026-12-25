@@ -113,3 +113,10 @@ Consultar [arquitetura multiagente](docs/OPENCLAW_MULTI_AGENT_ARCHITECTURE.md), 
 - **Nunca desativar recursos nativos do OpenClaw:** todas as extensões (Jarvis, `/cc`, `/top`, túneis, novos provedores) devem ser **adicionadas em cima** da instalação original do OpenClaw (`127.0.0.1:7753`, ponto de entrada principal `https://<TAILSCALE_HOST>.ts.net/`).
 - **Jarvis como modelo selecionável e padrão:** o orquestrador Jarvis (`127.0.0.1:7756/v1`) é registrado como provedor `jarvis` (`jarvis/auto`) em `openclaw.json` e definido como modelo primário padrão para novas conversas (`agents.defaults.model.primary = "jarvis/auto"`), mantendo todos os demais modelos (`freelm/*`, `ollama-avell/*`, `ollama-2060/*`) disponíveis para seleção manual.
 
+
+---
+
+## 8. Regra Obrigatória: Relatório no GitHub por Assunto
+
+- Toda tarefa relevante, desenvolvimento ou investigação concluída deve gerar/atualizar um relatório (.md, **sem** segredos, tokens ou .env) no **repositório GitHub respectivo ao assunto**.
+- Caso ainda não exista um repositório para aquele assunto, o agente deve **criar um novo repositório privado** (gh repo create <conta>/<assunto> --private), clonar no workspace e iniciar o armazenamento lá.
