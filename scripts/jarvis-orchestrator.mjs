@@ -743,12 +743,20 @@ const server = http.createServer(async (req, res) => {
     const HANDOFFS_DIR = 'C:\\ai-server\\logs\\handoffs';
     const REGRAS_PATH = 'C:\\ai-server\\docs\\regras.md';
     if (!fs.existsSync(HANDOFFS_DIR)) fs.mkdirSync(HANDOFFS_DIR, { recursive: true });
+    const compId = 'chatcmpl-' + crypto.randomUUID().slice(0, 12);
+    const created = Math.floor(Date.now() / 1000);
     const isStreamEarly = Boolean(body.stream);
     let keepaliveTimer = null;
     const stopKeepalive = () => { if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; } };
+    const emitProgress = (msg) => {
+      if (!isStreamEarly || res.writableEnded) return;
+      try {
+        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: msg }, finish_reason: null }] })}\n\n`);
+      } catch {}
+    };
     if (isStreamEarly) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-      res.write(': jarvis-connected\n\n');
+      res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`);
       keepaliveTimer = setInterval(() => {
         try { if (!res.writableEnded) res.write(': keepalive\n\n'); } catch { stopKeepalive(); }
       }, 8000);
@@ -971,10 +979,12 @@ const server = http.createServer(async (req, res) => {
 
     // 1. New human request -> synthesize full conversation handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2) {
+      emitProgress(`🟡 **Etapa 1** — Interpretando contexto, skills e gerando handoff...\n`);
       const transcript = buildConversationTranscript(msgs);
       const skillsCtx = getRelevantSkillsContext(cleanObjective);
       const synthRes = await synthesizeSmartHandoff(cleanObjective, transcript, skillsCtx);
       const smartSummary = synthRes?.text || '';
+      emitProgress(`🟢 **Etapa 1 concluída** (${synthRes?.modelUsed || 'local'}, ${synthRes?.durationSec || '0.1'}s)\n`);
       const consolidatedTitle = (smartSummary.match(/###\s*Objetivo Real Consolidado\s*\n+([^\n]+)/i)?.[1] || cleanObjective).replace(/^[-*]\s*/, '');
       convSlug = extractConversationSlug(body, lastUserRaw, consolidatedTitle);
 
@@ -1043,6 +1053,7 @@ const server = http.createServer(async (req, res) => {
 
       try {
         // Fase A: 1a chamada ao DeepSeek -> SOMENTE Roadmap ultra detalhado e robusto
+        emitProgress(`🟡 **Fase A** — Consultando **DeepSeek Web** para elaborar o Roadmap...\n`);
         const rmArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
         if (fs.existsSync(REGRAS_PATH)) rmArgs.push('--file', REGRAS_PATH);
         rmArgs.push('--file', handoffPath);
@@ -1056,6 +1067,7 @@ const server = http.createServer(async (req, res) => {
         const rmSteps = parseRoadmapSteps(rmText);
         const totalSteps = rmSteps.length || 1;
         const step1Desc = rmSteps[0] || cleanObjective;
+        emitProgress(`🟢 **Roadmap criado** (${totalSteps} passos, ${rmSec}s) | 🟡 **Passo 1/${totalSteps}** — Consultando DeepSeek Web...\n`);
         try {
           fs.writeFileSync(roadmapStatePath, JSON.stringify({
             convSlug, objective: cleanObjective, steps: rmSteps.length ? rmSteps : [cleanObjective],
@@ -1073,6 +1085,7 @@ const server = http.createServer(async (req, res) => {
           { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }
         ));
         const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
+        emitProgress(`🟢 **Passo 1/${totalSteps} recebido do DeepSeek** (${dsSec}s) | 🟡 Iniciando execução...\n`);
         const dsPlan = String(dsOut || '').trim();
         const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
         const planDoc = `# Resposta DeepSeek Passo 1/${totalSteps} (${convSlug}) — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n- **Roadmap:** \`${roadmapMdPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
@@ -1197,6 +1210,7 @@ const server = http.createServer(async (req, res) => {
 
               const nextStep = st.currentStep + 1;
               const nextDesc = st.steps?.[nextStep - 1] || `Etapa ${nextStep}`;
+              emitProgress(`🟢 **Passo ${st.currentStep}/${st.totalSteps} concluído** (checkpoint GitHub) | 🟡 **Passo ${nextStep}/${st.totalSteps}** — Consultando DeepSeek Web...\n`);
               const stepPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-step-${nextStep}.md`);
               const stepArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
               if (fs.existsSync(REGRAS_PATH)) stepArgs.push('--file', REGRAS_PATH);
@@ -1222,6 +1236,7 @@ const server = http.createServer(async (req, res) => {
               const tSt0 = Date.now();
               const { stdout: stOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }));
               const stSec = ((Date.now() - tSt0) / 1000).toFixed(1);
+              emitProgress(`🟢 **Passo ${nextStep}/${st.totalSteps} recebido do DeepSeek** (${stSec}s) | 🟡 Executando...\n`);
               const stPlan = String(stOut || '').trim();
               fs.writeFileSync(stepPath, `# Passo ${nextStep}/${st.totalSteps} (${convSlug}) — ${new Date().toISOString()}\n\n${stPlan}\n`, 'utf8');
               st.currentStep = nextStep;
@@ -1253,8 +1268,6 @@ const server = http.createServer(async (req, res) => {
     }
     const stream = Boolean(body.stream);
     const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
-    const compId = 'chatcmpl-' + crypto.randomUUID().slice(0, 12);
-    const created = Math.floor(Date.now() / 1000);
 
     // When OpenClaw sends native tool definitions, enforce mandatory >= 9/10 gate and try FreeLM first; fail over to online GPU workers
     if (hasTools) {
@@ -1335,6 +1348,7 @@ const server = http.createServer(async (req, res) => {
                     const auditTargets = (st?.projectFiles?.length ? st.projectFiles : recentFiles).slice(0, 1);
                     if (auditTargets.length > 0 && fs.existsSync(auditTargets[0])) {
                       const auditKeep = setInterval(() => { try { if (!res.writableEnded) res.write(': keepalive\n\n'); } catch {} }, 8000);
+                      emitProgress(`\n🟡 **Fase C** — Executando Auditoria Final 10/10 no DeepSeek Web...\n`);
                       try {
                         const revPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-review.md`);
                         const revArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
