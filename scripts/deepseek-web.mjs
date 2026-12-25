@@ -65,7 +65,7 @@ async function inspectAndRecoverPage(page) {
   if (/conversation.*(long|limit)|reach(ed)?.*limit|too many messages/i.test(bodyText)) {
     return 'hit_limit';
   }
-  if (/failed to load message|falha ao carregar|server is busy|network error|something went wrong|ocorreu um erro/i.test(bodyText)) {
+  if (/failed to load(?:\s+this)?\s+message|falha ao carregar(?:\s+esta)?\s+mensagem|server is busy|network error|something went wrong|ocorreu um erro/i.test(bodyText)) {
     return 'transient_error';
   }
   return 'none';
@@ -222,6 +222,13 @@ try {
         if (txt && txt === lastText && !isGenerating) {
           stableMs += 700;
           if (stableMs >= 2800) {
+            const tailCheck = (await page.locator('body').innerText().catch(() => '')).slice(-600);
+            if (/failed to load(?:\s+this)?\s+message|falha ao carregar/i.test(tailCheck)) {
+              const r = await inspectAndRecoverPage(page);
+              if (r === 'clicked_retry') { lastText = ''; lastAllText = ''; stableMs = 0; continue; }
+              needRestart = true;
+              break;
+            }
             const downloaded = await collectDownloads(page, beforeDlCount, downloadDir);
             console.log(txt);
             if (downloaded.length) console.log(`\n[DEEPSEEK_DOWNLOADS]: ${JSON.stringify(downloaded)}`);
