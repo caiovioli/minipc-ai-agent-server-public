@@ -815,23 +815,23 @@ const server = http.createServer(async (req, res) => {
 
     const buildConversationTranscript = (allMsgs) => {
       const lines = [];
-      const slice = allMsgs.slice(-16);
+      const slice = allMsgs.slice(-10);
       for (const m of slice) {
         if (!m || !m.role) continue;
         if (m.role === 'system' || m.role === 'developer') continue;
         const raw = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
         if (m.role === 'user') {
           const u = extractHumanObjective(raw);
-          if (u && !/for this turn only/i.test(u)) lines.push(`- **Usuário:** ${u.slice(0, 500)}`);
+          if (u && !/for this turn only/i.test(u)) lines.push(`- **Usuário:** ${u.slice(0, 420)}`);
         } else if (m.role === 'assistant') {
           const a = raw.replace(/\s+/g, ' ').trim();
-          if (a) lines.push(`- **Assistente:** ${a.slice(0, 600)}`);
+          if (a && a !== '""' && !/^\[This turn failed/i.test(a)) lines.push(`- **Assistente:** ${a.slice(0, 450)}`);
         } else if (m.role === 'tool') {
           const t = raw.replace(/\s+/g, ' ').trim();
-          if (t) lines.push(`- **Tool/PS:** ${t.slice(0, 400)}`);
+          if (t && !/^\s*"\.ai-server\/"/.test(t)) lines.push(`- **Tool/PS:** ${t.slice(0, 260)}`);
         }
       }
-      return lines.join('\n').slice(-6500);
+      return lines.join('\n').slice(-3200);
     };
 
     const compactWithHermes = async (messagesOrText, purpose = 'compactacao de contexto') => {
@@ -867,37 +867,23 @@ const server = http.createServer(async (req, res) => {
 
     const getRelevantSkillsContext = (objectiveText) => {
       const roots = ['C:\\ai-server\\workspaces\\ia-first\\skills', path.join(process.env.USERPROFILE || '', '.openclaw', 'skills')];
-      const seen = new Map();
+      const available = new Set();
       for (const r of roots) {
         if (!r || !fs.existsSync(r)) continue;
         try {
           for (const dir of fs.readdirSync(r)) {
-            if (seen.has(dir)) continue;
-            const sm = path.join(r, dir, 'SKILL.md');
-            if (!fs.existsSync(sm)) continue;
-            const raw = fs.readFileSync(sm, 'utf8').slice(0, 700);
-            const descMatch = raw.match(/description:\s*["']?([^\r\n"']+)/i);
-            const desc = (descMatch?.[1] || raw.replace(/\s+/g, ' ').slice(0, 120)).trim();
-            seen.set(dir, desc.slice(0, 140));
+            if (fs.existsSync(path.join(r, dir, 'SKILL.md'))) available.add(dir);
           }
         } catch {}
       }
-      const priority = [
-        'using-superpowers', 'brainstorming', 'writing-plans', 'executing-plans',
-        'systematic-debugging', 'test-driven-development', 'verification-before-completion',
-        'requesting-code-review', 'ponytail', 'ponytail-audit', 'ponytail-review', 'ponytail-task-to-pr'
-      ];
-      const lines = [];
-      for (const name of priority) {
-        if (seen.has(name)) lines.push(`- ${name}: ${seen.get(name)}`);
-      }
-      for (const [name, desc] of seen.entries()) {
-        if (lines.length >= 18) break;
-        if (!priority.includes(name) && /superpower|ponytail|ia-first|debug|plan|audit|review/i.test(`${name} ${objectiveText}`)) {
-          lines.push(`- ${name}: ${desc}`);
-        }
-      }
-      return lines.join('\n');
+      const selected = [
+        'using-superpowers', 'writing-plans', 'executing-plans',
+        'systematic-debugging', 'verification-before-completion',
+        'ponytail-audit', 'ponytail-review', 'ia-first-evidence'
+      ].filter(s => available.has(s));
+      if (/bug|erro|falh|debug|fix/i.test(objectiveText) && available.has('ia-first-tdd-debug')) selected.push('ia-first-tdd-debug');
+      if (/design|cria|novo|landing|pagina/i.test(objectiveText) && available.has('brainstorming')) selected.unshift('brainstorming');
+      return selected.slice(0, 8).join(', ');
     };
 
     const synthesizeSmartHandoff = async (latestMsg, transcript, skillsCtx = '') => {
@@ -999,7 +985,7 @@ const server = http.createServer(async (req, res) => {
         try {
           const matches = String(ctxText || '').match(/[A-Za-z0-9_.\-\\/:]+\.(?:html|css|js|mjs|ts|py|ps1|json|md|txt)\b/gi) || [];
           for (const rawM of matches) {
-            if (/secrets|\.env|\.key|credentials|handoff|deepseek-plan|exec-log/i.test(rawM)) continue;
+            if (/secrets|\.env|\.key|credentials|handoff|deepseek-plan|exec-log|\.jarvis-|AGENTS\.md|SOUL\.md|IDENTITY\.md|USER\.md|DREAMS\.md|regras\.md/i.test(rawM)) continue;
             const candidate = path.isAbsolute(rawM)
               ? rawM
               : (fs.existsSync(path.join(wsRoot, rawM)) ? path.join(wsRoot, rawM) : path.join(wsRoot, path.basename(rawM)));
@@ -1007,7 +993,7 @@ const server = http.createServer(async (req, res) => {
             if (!resolved.toLowerCase().startsWith(wsRoot.toLowerCase())) continue;
             if (fs.existsSync(resolved) && fs.statSync(resolved).isFile() && fs.statSync(resolved).size <= 1500000) {
               if (!picked.includes(resolved)) picked.push(resolved);
-              if (picked.length >= 3) break;
+              if (picked.length >= 2) break;
             }
           }
         } catch {}

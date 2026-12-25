@@ -50,9 +50,7 @@ Toda resposta final ao usuário deve conter, além da resposta principal:
 1. **`## 🗺️ Roteiro e Etapas Executadas`** com emojis de status colorido (`🟢` concluído, `🟡` parcial/em andamento, `🔵` informativo, `🔴` falha com contorno, `⚪` pendente), mostrando **qual IA/modelo processou e o tempo real** de cada etapa (Handoff/Skills -> DeepSeek Web -> Execução/Failover -> Auditoria -> GitHub).
 2. **`## 🚀 Roadmap de Execução`** detalhado (3 a 6 etapas fragmentadas do objetivo, cada uma com emoji colorido `🟢`/`🟡`/`⚪`, IA responsável e tempo gasto).
 3. **`## 📦 Arquivos Gerados e Downloads`** (todos os `.md` e arquivos do projeto com links clicáveis `/dl` e GitHub).
-- Na resposta técnica do DeepSeek: `## Roadmap de Execução (Etapas Fragmentadas)`, `## Plano Objetivo`, `## Comandos PowerShell`, `## Verificação`, `## Nota de Confiança`, `## Aprendizados para regras.md`.
-- `## Nota de Confiança` (`X/10` + justificativa)
-- `## Aprendizados para regras.md` *(opcional: se identificar uma nova regra útil do ambiente ou prevenção de erro, liste 1-2 bullets curtos para auto-alimentar este arquivo)*
+- Na resposta técnica do DeepSeek: `## 🚀 Roadmap de Execução`, `## Plano Objetivo`, `## Comandos PowerShell`, `## Verificação`, `## Nota de Confiança` (`X/10`), `## Aprendizados para regras.md` *(opcional, 1-2 bullets curtos)*.
 
 ## 5. Aprendizados Auto-Alimentados
 - `[2026-12-25]` Prompts do OpenClaw chegam com blocos `OpenClaw runtime context` e `openclaw.inbound_meta.v2`; o Jarvis já extrai apenas o objetivo humano antes de gerar o `handoff.md`.
@@ -66,7 +64,4 @@ Toda resposta final ao usuário deve conter, além da resposta principal:
 - **Estouro de janela `16k` no failover GPU:** históricos longos estouram a Avell. **Contorno:** `Hermes ContextCompressor` + `compactForGpu16k` limitam o payload de failover a `<= 6.800` chars apontando para `.jarvis-latest-plan.md`.
 - **`gh repo create` travando em prompt interativo:** **Contorno:** usar sempre `gh repo create <repo> --public --confirm` + `git branch -M main` + `gh api` para GitHub Pages.
 - **Regra de auto-documentação:** sempre que um novo bloqueio surgir e for contornado durante a execução, registrar o par `BLOQUEIO -> CONTORNO` em `regras.md` / `*-exec-log.md`.
-- `[2026-12-25]` Evitar falha observada em execucao: {"status":"error","tool":"exec","error":"exec denied: allowlist miss","code":"SYSTEM_RUN_DENIED"}
-- `[2026-12-25]` Evitar falha observada em execucao: {"status":"error","tool":"read","error":"Path escapes sandbox root (C:\\ai-server\\workspaces\\ia-first): C:\\ai-server\\docs\\regras.md. Us
-- `[2026-12-25]` Evitar falha observada em execucao: Exec denied (SYSTEM_RUN_DENIED: approval requires a resolved executable): pwsh -NoProfile -Command "Copy-Item 'C:\ai-server\workspaces\ia-fi
 
