@@ -5,6 +5,7 @@
 ---
 
 ## [2026-12-25] — Expansão IA-FIRST & Auditoria Operacional
+- Implementado ciclo completo **Handoff → DeepSeek → Exec Log → Loop de Recuperação** com arquivos .md permanentes e timestamp em C:\ai-server\logs\handoffs\ (<ts>-handoff.md, <ts>-deepseek-plan.md, <ts>-exec-log.md, <ts>-deepseek-recovery.md) e extração limpa do pedido humano removendo metadados do OpenClaw.
 - Adicionada regra permanente em SOUL.md e AGENTS.md: toda entrega relevante deve registrar relatório em .md no repositório GitHub respectivo (criando um novo repositório privado caso não exista para o assunto).
 - Corrigido strictInlineEval=false + subagents.model=freelm/fast + bypass do revisor interno no Jarvis para eliminar timeouts de 30s na Revisão Automática; corrigido encoding do nome de exibição do jarvis/auto e adicionadas regras em memory/lessons.md contra python -c multi-linha e builtins copy/dir.
 - Adicionado suporte a upload de arquivos .md (--file), clique automático em **Tentar novamente** / **Retry** / **Regenerar** e recuperação inteligente via leitura do DOM no Playwright em scripts/deepseek-web.mjs.
@@ -34,6 +35,7 @@
 ## [2026-12-16] — Implantação Inicial e Homologação
 - Implantação base no `<HOSTNAME>`: OpenCode `v2.5.1` (`4096`), FreeLM `v0.7.2` (`4000`, `freelm-server.mjs`), OpenClaw `2026.12.13`, Tailscale Unattended e tarefas `MiniPC-AI-*`.
 - Adotado protocolo permanente `TERMINAL-60` (teto rígido de `300s`) e política `R$ 0` em `C:\ProgramData\opencode\opencode.json`.
+
 
 
 

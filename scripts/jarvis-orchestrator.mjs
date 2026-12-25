@@ -681,27 +681,92 @@ const server = http.createServer(async (req, res) => {
     const msgs = Array.isArray(body.messages) ? body.messages : [];
     const lastMsg = msgs[msgs.length - 1];
     const lastUser = [...msgs].reverse().find(m => m && m.role === 'user');
-    const lastUserText = String(typeof lastUser?.content === 'string' ? lastUser.content : JSON.stringify(lastUser?.content || '')).trim();
+    const lastUserRaw = String(typeof lastUser?.content === 'string' ? lastUser.content : JSON.stringify(lastUser?.content || '')).trim();
 
-    // Automatic mandatory DeepSeek Web consultation on every new user turn (skip for intermediate tool-result turns and JARVIS-LIVE voice)
+    const HANDOFFS_DIR = 'C:\\ai-server\\logs\\handoffs';
+    if (!fs.existsSync(HANDOFFS_DIR)) fs.mkdirSync(HANDOFFS_DIR, { recursive: true });
+    const tsTag = new Date().toISOString().replace(/[:.]/g, '-');
+
+    // Strip OpenClaw runtime/metadata wrappers to extract the real human prompt
+    const extractHumanObjective = (txt) => {
+      let s = String(txt || '');
+      s = s.replace(/OpenClaw runtime context:[\s\S]*?(?=\n\n|$)/gi, ' ');
+      s = s.replace(/Conversation info \(untrusted metadata\):[\s\S]*?```json[\s\S]*?```/gi, ' ');
+      s = s.replace(/```json[\s\S]*?```/gi, ' ');
+      s = s.replace(/^\s*\{[\s\S]*?"conversationLabelSource"[\s\S]*?\}\s*/gi, ' ');
+      return s.replace(/\s+/g, ' ').trim();
+    };
+
+    const cleanObjective = extractHumanObjective(lastUserRaw);
+    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title/i.test(lastUserRaw.slice(0, 500));
     let deepseekNotice = '';
-    if (!isLiveVoice && lastMsg?.role === 'user' && lastUserText.length > 0) {
+
+    // 1. New human request -> create timestamped handoff .md, send to DeepSeek, save timestamped response .md
+    if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 4) {
+      const handoffPath = path.join(HANDOFFS_DIR, `${tsTag}-handoff.md`);
+      const planPath = path.join(HANDOFFS_DIR, `${tsTag}-deepseek-plan.md`);
+      const handoffMd = [
+        `# Handoff para DeepSeek â€” ${new Date().toISOString()}`,
+        '',
+        '## Objetivo Interpretado do UsuÃ¡rio',
+        cleanObjective,
+        '',
+        '## Contexto do Ambiente (Mini-PC <HOSTNAME>)',
+        '- Workspace principal: `C:\\ai-server\\workspaces\\ia-first`',
+        '- Ferramentas disponÃ­veis: `pwsh.exe`, `python`, `node`, `playwright`, `C:\\Program Files\\GitHub CLI\\gh.exe`, `C:\\Program Files\\Git\\cmd\\git.exe`',
+        '- Regra rÃ­gida: NUNCA usar ou iniciar `127.0.0.1:11434` (Ollama local do Mini-PC suspenso).',
+        '- Regra de qualidade: validar cada etapa (`>= 9/10`), registrar logs `.md` com timestamp e publicar cÃ³digo + logs + documentaÃ§Ã£o atualizada no repositÃ³rio GitHub respectivo.',
+        '',
+        '## SolicitaÃ§Ã£o',
+        'Elabore os passos objetivos e os comandos PowerShell/scripts exatos para cumprir integralmente este objetivo.'
+      ].join('\n');
+      fs.writeFileSync(handoffPath, handoffMd, 'utf8');
+
       try {
         const { stdout: dsOut } = await execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
-          ['C:\\ai-server\\scripts\\deepseek-web.mjs', `Gere passos objetivos (>= 9/10 de precisÃ£o) para atender: ${lastUserText.slice(0, 1500)}`],
-          { timeout: 65000, maxBuffer: 2 * 1024 * 1024 }
+          ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--file', handoffPath, 'Leia o handoff .md anexado e forneca os passos objetivos e comandos PowerShell para cumprir o objetivo com nota >= 9/10.'],
+          { timeout: 90000, maxBuffer: 2 * 1024 * 1024 }
         );
         const dsPlan = String(dsOut || '').trim();
+        fs.writeFileSync(planPath, `# Resposta DeepSeek â€” ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n\n---\n\n${dsPlan}\n`, 'utf8');
         if (dsPlan) {
-          deepseekNotice = `[PLANO OBTIDO AUTOMATICAMENTE DO DEEPSEEK WEB]:\n${dsPlan.slice(0, 3500)}\n\nSiga estes passos com rigor (>= 9/10) usando suas ferramentas.`;
+          deepseekNotice = `[HANDOFF SALVO]: ${handoffPath}\n[PLANO DEEPSEEK SALVO]: ${planPath}\n\n${dsPlan.slice(0, 3500)}\n\nExecute os passos/PS, avalie se o objetivo foi 100% cumprido e, ao concluir, envie os arquivos .md de log (${HANDOFFS_DIR}) e a documentacao atualizada para o repositorio GitHub respectivo.`;
         }
       } catch (dsErr) {
         const reason = String(dsErr?.stderr || dsErr?.message || dsErr).replace(/\s+/g, ' ').trim().slice(0, 220);
+        fs.writeFileSync(planPath, `# Erro DeepSeek â€” ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n- **Erro:** ${reason}\n`, 'utf8');
         logEvent('', '', 'warn', `[DEEPSEEK_WEB_ERROR] ${reason}`);
-        deepseekNotice = `[AVISO OBRIGATÃ“RIO AO USUÃRIO]: A consulta automÃ¡tica obrigatÃ³ria ao DeepSeek Web falhou (${reason}). Reporte este erro ao usuÃ¡rio na resposta.`;
+        deepseekNotice = `[AVISO OBRIGATÃ“RIO AO USUÃRIO]: A consulta automÃ¡tica ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. Reporte este erro ao usuÃ¡rio.`;
       }
     }
+
+    // 2. Tool / PS result turn -> save timestamped exec log .md; if failed/incomplete, consult DeepSeek with the log .md for next steps
+    if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'tool') {
+      const execLogPath = path.join(HANDOFFS_DIR, `${tsTag}-exec-log.md`);
+      const toolOut = String(typeof lastMsg.content === 'string' ? lastMsg.content : JSON.stringify(lastMsg.content || '')).slice(0, 4000);
+      fs.writeFileSync(execLogPath, `# Log de Execucao (PS/Tool) â€” ${new Date().toISOString()}\n\n\`\`\`text\n${toolOut}\n\`\`\`\n`, 'utf8');
+
+      if (/error|denied|failed|exception|timeout|falhou/i.test(toolOut)) {
+        try {
+          const recPath = path.join(HANDOFFS_DIR, `${tsTag}-deepseek-recovery.md`);
+          const { stdout: recOut } = await execFileAsync(
+            'C:\\ai-server\\node24\\node.exe',
+            ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--file', execLogPath, `Objetivo: ${cleanObjective.slice(0, 500)}. O passo anterior falhou conforme o log .md anexado. Forneca os novos passos para corrigir e concluir.`],
+            { timeout: 65000, maxBuffer: 2 * 1024 * 1024 }
+          );
+          const recPlan = String(recOut || '').trim();
+          fs.writeFileSync(recPath, `# Recuperacao DeepSeek â€” ${new Date().toISOString()}\n\n- **Exec Log:** \`${execLogPath}\`\n\n---\n\n${recPlan}\n`, 'utf8');
+          if (recPlan) {
+            deepseekNotice = `[EXEC LOG]: ${execLogPath}\n[NOVOS PASSOS DEEPSEEK]: ${recPath}\n\n${recPlan.slice(0, 2500)}`;
+          }
+        } catch (recErr) {
+          logEvent('', '', 'warn', `[DEEPSEEK_RECOVERY_ERROR] ${String(recErr?.message || recErr).slice(0, 180)}`);
+        }
+      }
+    }
+
+    const lastUserText = lastUserRaw;
 
     let promptText = msgs.length <= 1
       ? lastUserText
