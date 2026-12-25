@@ -605,18 +605,28 @@ const server = http.createServer(async (req, res) => {
     }
   }
   if (p === '/v1/models' && req.method === 'GET') {
+    const nowSec = Math.floor(Date.now() / 1000);
     return res.end(JSON.stringify({
       object: 'list',
-      data: [{ id: 'auto', object: 'model', created: Math.floor(Date.now() / 1000), owned_by: 'jarvis' }]
+      data: [
+        { id: 'auto', object: 'model', created: nowSec, owned_by: 'jarvis' },
+        { id: 'live', object: 'model', created: nowSec, owned_by: 'jarvis' }
+      ]
     }));
   }
   if (p === '/v1/chat/completions' && req.method === 'POST') {
     const body = await readBody(req).catch(() => ({}));
+    const reqModel = String(body.model || 'auto');
+    const isLiveVoice = reqModel === 'live' || reqModel.endsWith('/live');
+    const outModelId = isLiveVoice ? 'jarvis/live' : 'jarvis/auto';
     const msgs = Array.isArray(body.messages) ? body.messages : [];
     const lastUser = [...msgs].reverse().find(m => m && m.role === 'user');
-    const promptText = msgs.length <= 1
+    let promptText = msgs.length <= 1
       ? String(lastUser?.content || '')
       : msgs.map(m => `[${m.role || 'user'}]: ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')}`).join('\n\n');
+    if (isLiveVoice) {
+      promptText = `Modo JARVIS-LIVE (conversa por voz em PT-BR, custo zero):\nResponda como um humano conversando: no mÃ¡ximo 1 a 3 frases curtas, naturais e diretas. NÃƒO leia cÃ³digo, listas longas, asteriscos, markdown, URLs ou caminhos de arquivo; se executar algo, apenas diga em voz natural o resultado essencial.\n\n${promptText}`;
+    }
     const stream = Boolean(body.stream);
     const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
     const compId = 'chatcmpl-' + crypto.randomUUID().slice(0, 12);
@@ -651,11 +661,11 @@ const server = http.createServer(async (req, res) => {
     if (stream) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       try {
-        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: 'jarvis/auto', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`);
         await smartChat(promptText, (delta) => {
-          res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: 'jarvis/auto', choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] })}\n\n`);
         });
-        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: 'jarvis/auto', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
         res.write('data: [DONE]\n\n');
       } catch (e) {
         res.write(`data: ${JSON.stringify({ error: { message: e.message } })}\n\n`);
@@ -668,13 +678,13 @@ const server = http.createServer(async (req, res) => {
           id: compId,
           object: 'chat.completion',
           created,
-          model: 'jarvis/auto',
+          model: outModelId,
           choices: [{ index: 0, message: { role: 'assistant', content: r.reply }, finish_reason: 'stop' }],
           usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
         }));
       } catch (e) {
         res.writeHead(500);
-        return res.end(JSON.stringify({ error: { message: e.message } }));
+        return res.end(JSON.stringify({ error: { message: e.message } }) );
       }
     }
   }
