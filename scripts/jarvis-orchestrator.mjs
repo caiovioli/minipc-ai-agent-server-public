@@ -899,12 +899,16 @@ const server = http.createServer(async (req, res) => {
     };
 
     const synthesizeSmartHandoff = async (latestMsg, transcript, skillsCtx = '') => {
+      const synthStarted = Date.now();
+      let hermesNote = '';
       let effectiveTranscript = transcript;
       if (transcript && transcript.length > 3500) {
+        const tH0 = Date.now();
         const chunkMsgs = transcript.split('\n').filter(Boolean).map(l => ({ role: 'user', content: l }));
         const hermesMsgs = await compactWithHermes(chunkMsgs, 'handoff OpenClaw -> DeepSeek');
         if (hermesMsgs && hermesMsgs.length > 0) {
           effectiveTranscript = hermesMsgs.map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')).join('\n');
+          hermesNote = ` + Hermes (${((Date.now() - tH0) / 1000).toFixed(1)}s)`;
         }
       }
       const synthSystem = [
@@ -942,7 +946,7 @@ const server = http.createServer(async (req, res) => {
         if (fRes.ok) {
           const fj = await fRes.json().catch(() => null);
           const ft = fj?.choices?.[0]?.message?.content?.trim();
-          if (ft && ft.length > 40) return ft;
+          if (ft && ft.length > 40) return { text: ft, modelUsed: `freelm/fast${hermesNote}`, durationSec: ((Date.now() - synthStarted) / 1000).toFixed(1) };
         }
       } catch {}
 
@@ -964,18 +968,19 @@ const server = http.createServer(async (req, res) => {
           if (aRes.ok) {
             const aj = await aRes.json().catch(() => null);
             const at = aj?.choices?.[0]?.message?.content?.trim();
-            if (at && at.length > 40) return at;
+            if (at && at.length > 40) return { text: at, modelUsed: `avell-gpu/${m}${hermesNote}`, durationSec: ((Date.now() - synthStarted) / 1000).toFixed(1) };
           }
         } catch {}
       }
-      return '';
+      return { text: '', modelUsed: `heuristico-local${hermesNote}`, durationSec: ((Date.now() - synthStarted) / 1000).toFixed(1) };
     };
 
     // 1. New human request -> synthesize full conversation handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2) {
       const transcript = buildConversationTranscript(msgs);
       const skillsCtx = getRelevantSkillsContext(cleanObjective);
-      const smartSummary = await synthesizeSmartHandoff(cleanObjective, transcript, skillsCtx);
+      const synthRes = await synthesizeSmartHandoff(cleanObjective, transcript, skillsCtx);
+      const smartSummary = synthRes?.text || '';
       const consolidatedTitle = (smartSummary.match(/###\s*Objetivo Real Consolidado\s*\n+([^\n]+)/i)?.[1] || cleanObjective).replace(/^[-*]\s*/, '');
       convSlug = extractConversationSlug(body, lastUserRaw, consolidatedTitle);
 
@@ -1032,11 +1037,13 @@ const server = http.createServer(async (req, res) => {
         dsArgs.push('--file', handoffPath);
         for (const pf of projectFiles) dsArgs.push('--file', pf);
         dsArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Siga a rubrica >= 9/10 de regras.md e forneca os passos objetivos e comandos PowerShell.');
+        const dsStarted = Date.now();
         const { stdout: dsOut } = await execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
           dsArgs,
           { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }
         );
+        const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
         const dsPlan = String(dsOut || '').trim();
         const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
         const planDoc = `# Resposta DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
@@ -1052,10 +1059,11 @@ const server = http.createServer(async (req, res) => {
             return u ? `[Baixar ${path.basename(fp)}](${u})` : '';
           })
           .filter(Boolean);
+        const dsEmoji = dsPlan.startsWith('[DEEPSEEK_PARCIAL') ? '🟡' : '🟢';
         const pipelineChecklist = [
-          `- [OK] Interpretação do prompt + histórico + skills (${convSlug}) -> [Baixar ${path.basename(handoffPath)}](${makeDownloadUrl(handoffPath)})`,
-          `- [${dsPlan.startsWith('[DEEPSEEK_PARCIAL') ? 'PARCIAL' : 'OK'}] Consulta ao DeepSeek Web (DeepThink + Pesquisa) -> [Baixar ${path.basename(planPath)}](${makeDownloadUrl(planPath)})`,
-          ...(downloadedFiles.length ? [`- [OK] Download de ${downloadedFiles.length} arquivo(s) do DeepSeek`] : [])
+          `- 🟢 **Etapa 1 — Interpretação + Histórico + Skills (${convSlug})** | IA: \`${synthRes?.modelUsed || 'local'}\` | Tempo: **${synthRes?.durationSec || '0.1'}s** -> [Baixar ${path.basename(handoffPath)}](${makeDownloadUrl(handoffPath)})`,
+          `- ${dsEmoji} **Etapa 2 — Planejamento DeepSeek Web (DeepThink + Pesquisa)** | IA: \`DeepSeek Web (R1+Search)\` | Tempo: **${dsSec}s** -> [Baixar ${path.basename(planPath)}](${makeDownloadUrl(planPath)})`,
+          ...(downloadedFiles.length ? [`- 🔵 **Etapa 2b — Download de Arquivos do DeepSeek (${downloadedFiles.length})** | Arquivos prontos em \`.jarvis-downloads/\``] : [])
         ].join('\n');
         if (dsPlan) {
           deepseekNotice = [
@@ -1065,13 +1073,13 @@ const server = http.createServer(async (req, res) => {
             ...(downloadedFiles.length ? [`[ARQUIVOS BAIXADOS DO DEEPSEEK]: ${downloadedFiles.join(', ')}`] : []),
             ...(dlLinks.length ? [`[LINKS DE DOWNLOAD NA CONVERSA]: ${dlLinks.join(' | ')}`] : []),
             '',
-            '[ETAPAS DO PIPELINE JA CONCLUIDAS PELO JARVIS]:',
+            '[METRICAS_REAIS_JARVIS - ETAPAS JA EXECUTADAS]:',
             pipelineChecklist,
             '',
             dsPlan.slice(0, 12000),
             '',
             `INSTRUCAO ANTI-PARADA E ROADMAP POR ETAPAS: NAO pare diante de erros ou respostas incompletas. Interprete o que ja foi entregue ate aqui, fragmente o restante em um roadmap de etapas pequenas e avance uma etapa por vez com edicoes cirurgicas localizadas. Crie/clone novos projetos sempre dentro de C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>. Leia ${workspacePlanPath} se precisar ver o restante.`,
-            `EXIBICAO OBRIGATORIA NA RESPOSTA AO USUARIO: Alem da resposta principal, SEMPRE inclua no final: (1) "## Roteiro e Etapas Executadas" listando [OK]/[PARCIAL]/[FALHA] de cada etapa do pipeline (Handoff, DeepSeek, Execucao/Failover, Auditoria, GitHub) usando [ETAPAS DO PIPELINE JA CONCLUIDAS PELO JARVIS]; (2) "## Roadmap de Execucao" com todas as etapas fragmentadas do objetivo e seus status; (3) "## Arquivos Gerados" com links clicaveis [Baixar <nome>](url) de [LINKS DE DOWNLOAD NA CONVERSA] e GitHub.`,
+            `EXIBICAO OBRIGATORIA NA RESPOSTA AO USUARIO: Alem da resposta principal, SEMPRE inclua no final usando emojis com cores (🟢 concluido, 🟡 parcial/em andamento, 🔵 informativo, 🔴 falha contornada, ⚪ pendente): (1) "## 🗺️ Roteiro e Etapas Executadas" copiando [METRICAS_REAIS_JARVIS] e acrescentando as etapas que voce executou com qual IA/modelo e tempo aproximado (Execucao, Auditoria, GitHub); (2) "## 🚀 Roadmap de Execucao" detalhado com todas as etapas fragmentadas do objetivo, emoji de cor, IA usada e tempo; (3) "## 📦 Arquivos Gerados" com links clicaveis [Baixar <nome>](url) de [LINKS DE DOWNLOAD NA CONVERSA] e GitHub.`,
             `REGRA OBRIGATORIA DE AUDITORIA PRE-ENTREGA (SINTAXE + ARQUIVO COMPLETO + ATE 10 CICLOS, ACEITE > 9/10): Antes de responder que esta pronto: (1) verifique erros de sintaxe (node --check / py_compile / validacao HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) envie o ARQUIVO COMPLETO ja editado para auditoria no DeepSeek: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_COMPLETO_EDITADO> "Audite o arquivo completo editado contra o objetivo '${cleanObjective.slice(0, 180)}' e regras.md buscando nota 10/10. Aponte qualquer bug ou melhoria e de uma nota de 0 a 10. So aprove se > 9/10." Salve em ${HANDOFFS_DIR}\\${tsTag}-${convSlug}-deepseek-review.md; (3) se a nota for <= 9/10 ou houver melhorias sugeridas, aplique-as cirurgicamente, revalide sintaxe e repita a auditoria — limitado a no maximo 10 ciclos. Apos nota > 9/10, publique em repositorio GitHub PUBLICO (--public) com link externo (GitHub Pages se HTML) + logs (${HANDOFFS_DIR}) + docs.`
           ].join('\n');
         }
@@ -1147,7 +1155,7 @@ const server = http.createServer(async (req, res) => {
           '2) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
           '3) PROIBIDO fazer git push antes de validar sintaxe + auditar o arquivo completo no DeepSeek (deepseek-web.mjs) com nota > 9/10 (até 10 ciclos) e salvar *-deepseek-review.md.',
           '4) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
-          '5) Na resposta final, SEMPRE mostre: "## Roteiro e Etapas Executadas" (Handoff, DeepSeek, Execução, Auditoria, GitHub com [OK]), "## Roadmap de Execução" do objetivo e "## Arquivos Gerados" com links clicáveis de download.'
+          '5) Na resposta final, SEMPRE mostre com emojis coloridos (🟢/🟡/🔵/🔴/⚪) + qual IA processou + tempo gasto: "## 🗺️ Roteiro e Etapas Executadas", "## 🚀 Roadmap de Execução" detalhado e "## 📦 Arquivos Gerados" com links clicáveis de download.'
         ].join(' ')
       };
       const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];
@@ -1226,6 +1234,7 @@ const server = http.createServer(async (req, res) => {
           // Etapa 1 sequencial (Raciocinio -> descarrega VRAM) se ainda nao houver plano DeepSeek no turno inicial
           if (!deepseekNotice && lastMsg?.role === 'user' && (avellRole === 'code' || avellRole === 'reasoning')) {
             for (const rModel of PREFERRED_MODELS['ollama-avell'].reasoning) {
+              const tAv1 = Date.now();
               try {
                 const rRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
                   method: 'POST',
@@ -1246,8 +1255,9 @@ const server = http.createServer(async (req, res) => {
                   const rJson = await rRes.json().catch(() => null);
                   const rTxt = rJson?.choices?.[0]?.message?.content?.trim();
                   if (rTxt) {
-                    compactMsgs = [{ role: 'system', content: `[AVELL ETAPA 1 - RACIOCINIO (${rModel})]:\n${rTxt.slice(0, 2000)}` }, ...compactMsgs];
-                    logEvent('', '', 'info', `Avell etapa 1 (reasoning=${rModel}, keep_alive=0) concluida antes do estagio ${avellRole}.`);
+                    const av1Sec = ((Date.now() - tAv1) / 1000).toFixed(1);
+                    compactMsgs = [{ role: 'system', content: `[AVELL ETAPA 1 - RACIOCINIO (${rModel}, ${av1Sec}s)]:\n${rTxt.slice(0, 2000)}` }, ...compactMsgs];
+                    logEvent('', '', 'info', `Avell etapa 1 (reasoning=${rModel}, ${av1Sec}s, keep_alive=0) concluida antes do estagio ${avellRole}.`);
                     break;
                   }
                 }
