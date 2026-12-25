@@ -207,11 +207,12 @@ try {
     await input.click();
     await input.fill(fullPrompt);
     await page.keyboard.press('Enter');
-    // Garante que o Enter enviou (caso upload ainda estivesse finalizando, reenvia ate 3x)
-    for (let s = 0; s < 3; s++) {
-      await page.waitForTimeout(1500);
+    // Tenta submeter ate 3 vezes com backoff progressivo de 5s / 10s / 15s apos o upload
+    for (const waitMs of [5000, 10000, 15000]) {
+      await page.waitForTimeout(waitMs);
       const rem = await input.inputValue().catch(() => '');
       if (!rem || !rem.trim()) break;
+      await input.click().catch(() => {});
       await page.keyboard.press('Enter').catch(() => {});
     }
 
