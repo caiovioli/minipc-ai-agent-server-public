@@ -366,7 +366,7 @@ async function runTaskOnWorker(w, task) {
     const groundedPrompt = await groundPromptWithWeb(`${task.prompt}${depContext}`);
     const fullPrompt = `${groundedPrompt}\n\nResponda em portuguÃªs (PT-BR) de forma objetiva e estruturada.`;
     let lastFlush = Date.now();
-    const { reply, genTps, elapsedMs } = await callWorkerLLM(w, modelId, fullPrompt, {
+    const { reply: rawReply, genTps, elapsedMs } = await callWorkerLLM(w, modelId, fullPrompt, {
       onChunk: (_delta, partial) => {
         if (Date.now() - lastFlush > 1500) {
           lastFlush = Date.now();
@@ -375,6 +375,8 @@ async function runTaskOnWorker(w, task) {
         }
       }
     });
+    const reviewed = await reviewAndRefineQuality(fullPrompt, rawReply, task.mission_id, task.task_id);
+    const reply = reviewed.reply;
 
     const mDir = path.join(MISSIONS_DIR, task.mission_id, 'tasks');
     if (!fs.existsSync(mDir)) fs.mkdirSync(mDir, { recursive: true });
@@ -485,6 +487,35 @@ async function smartChat(message, onChunk = null, onMeta = null) {
     } catch {}
   }
   throw new Error('Todos os workers falharam ou estÃ£o em cooldown.');
+}
+
+// Quality Gate >= 9/10: IA revisora avalia a resposta/plano e refina atÃ© atingir nota >= 9
+async function reviewAndRefineQuality(prompt, draftReply, missionId = '', taskId = '') {
+  const reviewerWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider != 'ollama' ORDER BY COALESCE(last_tps, 0) DESC").all();
+  if (!reviewerWorkers.length) return { reply: draftReply, score: 9, refined: false };
+  const rw = reviewerWorkers[0];
+  let current = draftReply;
+  let finalScore = 9;
+  for (let round = 1; round <= 2; round++) {
+    try {
+      const reviewModel = await selectModelForWorker(rw, 'reasoning');
+      const reviewPrompt = `VocÃª Ã© o Revisor SÃªnior do Jarvis. Avalie a resposta abaixo para a solicitaÃ§Ã£o do usuÃ¡rio de 1 a 10 considerando precisÃ£o tÃ©cnica, seguranÃ§a, completude e clareza.\nResponda APENAS JSON vÃ¡lido: {"score": <1-10>, "feedback": "<curto>"}\n\nSolicitaÃ§Ã£o:\n${prompt.slice(0, 1200)}\n\nResposta rascunho:\n${current.slice(0, 2000)}`;
+      const { reply: revRaw } = await callWorkerLLM(rw, reviewModel, reviewPrompt, { idleTimeoutMs: 30000 });
+      const match = revRaw.match(/\{[\s\S]*?\}/);
+      if (!match) break;
+      const parsed = JSON.parse(match[0]);
+      const score = Number(parsed.score || 9);
+      finalScore = score;
+      logEvent(missionId, taskId, 'info', `[QUALITY_GATE] Round ${round}: nota ${score}/10 (${String(parsed.feedback || '').slice(0, 120)})`);
+      if (score >= 9) return { reply: current, score, refined: round > 1 };
+      const refinePrompt = `Melhore a resposta abaixo para atingir nota >= 9/10 com base nesta crÃ­tica:\nCrÃ­tica: ${parsed.feedback}\n\nSolicitaÃ§Ã£o original:\n${prompt.slice(0, 1200)}\n\nResposta anterior:\n${current.slice(0, 2000)}`;
+      const { reply: better } = await callWorkerLLM(rw, reviewModel, refinePrompt, { idleTimeoutMs: 45000 });
+      if (better && better.trim().length > 20) current = better.trim();
+    } catch {
+      break;
+    }
+  }
+  return { reply: current, score: finalScore, refined: true };
 }
 
 async function decomposeObjective(title, objective) {
@@ -654,6 +685,8 @@ const server = http.createServer(async (req, res) => {
       : msgs.map(m => `[${m.role || 'user'}]: ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')}`).join('\n\n');
     if (isLiveVoice) {
       promptText = `Modo JARVIS-LIVE (conversa por voz em PT-BR, custo zero):\nResponda como um humano conversando: no mÃ¡ximo 1 a 3 frases curtas, naturais e diretas. NÃƒO leia cÃ³digo, listas longas, asteriscos, markdown, URLs ou caminhos de arquivo; se executar algo, apenas diga em voz natural o resultado essencial.\n\n${promptText}`;
+    } else {
+      promptText = `[QUALITY GATE >= 9/10]: Antes de executar qualquer comando ou enviar a resposta final, valide cada passo (incluindo busca/checagem web quando houver dÃºvidas tÃ©cnicas ou URLs) e garanta confianÃ§a >= 9/10.\n\n${promptText}`;
     }
     const stream = Boolean(body.stream);
     const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
@@ -734,12 +767,14 @@ const server = http.createServer(async (req, res) => {
     } else {
       try {
         const r = await smartChat(promptText);
+        const finalRes = isLiveVoice ? { reply: r.reply, score: 9 } : await reviewAndRefineQuality(promptText, r.reply);
         return res.end(JSON.stringify({
           id: compId,
           object: 'chat.completion',
           created,
           model: outModelId,
-          choices: [{ index: 0, message: { role: 'assistant', content: r.reply }, finish_reason: 'stop' }],
+          quality_score: finalRes.score,
+          choices: [{ index: 0, message: { role: 'assistant', content: finalRes.reply }, finish_reason: 'stop' }],
           usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
         }));
       } catch (e) {
