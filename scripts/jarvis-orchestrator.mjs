@@ -660,36 +660,62 @@ const server = http.createServer(async (req, res) => {
     const compId = 'chatcmpl-' + crypto.randomUUID().slice(0, 12);
     const created = Math.floor(Date.now() / 1000);
 
-    // When OpenClaw sends native tool definitions, forward directly to FreeLM (tool-capable) so tool_calls work seamlessly
+    // When OpenClaw sends native tool definitions, try FreeLM first; if 503/429/error, fail over automatically to online GPU workers (AVELL/LIAN-LI)
     if (hasTools) {
       const startedTools = Date.now();
-      try {
-        const fRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-          body: JSON.stringify({ ...body, model: 'tools' })
-        });
-        res.writeHead(fRes.status, {
-          'Content-Type': fRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
+      const pipeUpstream = async (upRes, nodeName, provName, modelName) => {
+        res.writeHead(upRes.status, {
+          'Content-Type': upRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
           'Cache-Control': 'no-cache'
         });
-        if (!fRes.body) {
-          recordTelemetry('nuvem', 'freelm', 'tools', 0, 0, null, Date.now() - startedTools, fRes.ok ? 'ok' : `http_${fRes.status}`);
+        if (!upRes.body) {
+          recordTelemetry(nodeName, provName, modelName, 0, 0, null, Date.now() - startedTools, upRes.ok ? 'ok' : `http_${upRes.status}`);
           return res.end();
         }
-        const reader = fRes.body.getReader();
+        const reader = upRes.body.getReader();
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
           res.write(Buffer.from(value));
         }
-        recordTelemetry('nuvem', 'freelm', 'tools', 0, 0, null, Date.now() - startedTools, fRes.ok ? 'ok' : `http_${fRes.status}`);
+        recordTelemetry(nodeName, provName, modelName, 0, 0, null, Date.now() - startedTools, upRes.ok ? 'ok' : `http_${upRes.status}`);
         return res.end();
-      } catch (e) {
-        recordTelemetry('nuvem', 'freelm', 'tools', 0, 0, null, Date.now() - startedTools, 'error');
-        if (!res.headersSent) { res.writeHead(502); return res.end(JSON.stringify({ error: { message: e.message } })); }
-        return res.end();
+      };
+
+      try {
+        const fRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+          body: JSON.stringify({ ...body, model: 'tools' }),
+          signal: AbortSignal.timeout(35000)
+        });
+        if (fRes.ok) {
+          return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools');
+        }
+      } catch {}
+
+      // Failover to online remote GPU workers (never Mini-PC 11434) with native OpenAI tool_calls
+      const gpuWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider IN ('ollama-avell','ollama-2060') ORDER BY COALESCE(last_tps, 0) DESC").all();
+      const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
+      const nonSysMsgs = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer').slice(-6);
+      const compactMsgs = [...sysMsgs, ...nonSysMsgs];
+      for (const gw of gpuWorkers) {
+        const gwModel = gw.provider === 'ollama-avell' ? 'qwen2.5:1.5b' : 'nemotron-3-nano:4b';
+        try {
+          const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
+            signal: AbortSignal.timeout(120000)
+          });
+          if (gRes.ok) {
+            logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}) apÃ³s indisponibilidade da nuvem.`);
+            return await pipeUpstream(gRes, gw.node, gw.provider, gwModel);
+          }
+        } catch {}
       }
+      if (!res.headersSent) { res.writeHead(503); return res.end(JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponÃ­veis no momento' } })); }
+      return res.end();
     }
 
     if (stream) {

@@ -86,11 +86,11 @@ function scheduleKeylessRecovery(providerName, keyObj) {
 
 const llm = new FreeLLM(providers, {
   strategy: "smart",
-  hedge: 8,
+  hedge: 4,
   wait: true,
-  maxWait: 55,
-  maxAttempts: 16,
-  timeout: 150,
+  maxWait: 12,
+  maxAttempts: 8,
+  timeout: 120,
   persist: false,
   onEvent: (ev) => {
     const p = ev.provider || "-";
