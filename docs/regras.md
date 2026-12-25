@@ -25,6 +25,7 @@
 - **Ollama local suspenso:** NUNCA iniciar, consultar ou testar `127.0.0.1:11434`.
 - **Segredos protegidos:** NUNCA ler, imprimir ou enviar para repositórios/chats o conteúdo de `C:\ai-server\secrets\.env` ou `~/.ssh/`.
 - **Timeouts:** nenhum comando individual deve ultrapassar 300s (preferir `<= 120s`).
+- **Fallback GPU (RAM/VRAM + >= 15 t/s):** usar sempre o modelo mais inteligente que caiba na VRAM/RAM do nó sem spill e mantenha `>= 15 t/s`, sempre com `keep_alive: 0` (`ollama-2060`: `qwen3.5:4b` -> `nemotron-3-nano:4b`; `ollama-avell`: `qwen2.5-coder:3b` [1.8 GiB, 45.9 t/s] -> `qwen2.5-coder:1.5b` -> `qwen2.5:1.5b` [0.92 GiB, 59.65 t/s]).
 - **Encoding:** sempre gravar arquivos `.md`, `.html`, `.py`, `.json` em UTF-8 explícito no PowerShell (`-Encoding utf8`).
 
 ## 4. Como Responder (Formato e Rubrica Nota >= 9/10)

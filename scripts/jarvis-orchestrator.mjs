@@ -863,20 +863,26 @@ const server = http.createServer(async (req, res) => {
       const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
       const nonSysMsgs = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer').slice(-6);
       const compactMsgs = [...extraMsgs, ...sysMsgs, ...nonSysMsgs];
+      const tierByProvider = {
+        'ollama-2060': ['qwen3.5:4b', 'nemotron-3-nano:4b'],
+        'ollama-avell': ['qwen2.5-coder:3b', 'qwen2.5-coder:1.5b', 'qwen2.5:1.5b']
+      };
       for (const gw of gpuWorkers) {
-        const gwModel = gw.provider === 'ollama-avell' ? 'qwen2.5-coder:3b' : 'qwen3.5:4b';
-        try {
-          const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
-            signal: AbortSignal.timeout(120000)
-          });
-          if (gRes.ok) {
-            logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}) após indisponibilidade da nuvem.`);
-            return await pipeUpstream(gRes, gw.node, gw.provider, gwModel);
-          }
-        } catch {}
+        const candidates = tierByProvider[gw.provider] || [gw.current_model || 'qwen2.5-coder:3b'];
+        for (const gwModel of candidates) {
+          try {
+            const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
+              signal: AbortSignal.timeout(90000)
+            });
+            if (gRes.ok) {
+              logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}, keep_alive=0, meta>=15t/s) após indisponibilidade da nuvem.`);
+              return await pipeUpstream(gRes, gw.node, gw.provider, gwModel);
+            }
+          } catch {}
+        }
       }
       if (!res.headersSent) { res.writeHead(503); return res.end(JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponíveis no momento' } })); }
       return res.end();
