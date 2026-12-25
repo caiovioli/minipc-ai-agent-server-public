@@ -679,10 +679,36 @@ const server = http.createServer(async (req, res) => {
     const isLiveVoice = reqModel === 'live' || reqModel.endsWith('/live');
     const outModelId = isLiveVoice ? 'jarvis/live' : 'jarvis/auto';
     const msgs = Array.isArray(body.messages) ? body.messages : [];
+    const lastMsg = msgs[msgs.length - 1];
     const lastUser = [...msgs].reverse().find(m => m && m.role === 'user');
+    const lastUserText = String(typeof lastUser?.content === 'string' ? lastUser.content : JSON.stringify(lastUser?.content || '')).trim();
+
+    // Automatic mandatory DeepSeek Web consultation on every new user turn (skip for intermediate tool-result turns and JARVIS-LIVE voice)
+    let deepseekNotice = '';
+    if (!isLiveVoice && lastMsg?.role === 'user' && lastUserText.length > 0) {
+      try {
+        const { stdout: dsOut } = await execFileAsync(
+          'C:\\ai-server\\node24\\node.exe',
+          ['C:\\ai-server\\scripts\\deepseek-web.mjs', `Gere passos objetivos (>= 9/10 de precisÃ£o) para atender: ${lastUserText.slice(0, 1500)}`],
+          { timeout: 65000, maxBuffer: 2 * 1024 * 1024 }
+        );
+        const dsPlan = String(dsOut || '').trim();
+        if (dsPlan) {
+          deepseekNotice = `[PLANO OBTIDO AUTOMATICAMENTE DO DEEPSEEK WEB]:\n${dsPlan.slice(0, 3500)}\n\nSiga estes passos com rigor (>= 9/10) usando suas ferramentas.`;
+        }
+      } catch (dsErr) {
+        const reason = String(dsErr?.stderr || dsErr?.message || dsErr).replace(/\s+/g, ' ').trim().slice(0, 220);
+        logEvent('', '', 'warn', `[DEEPSEEK_WEB_ERROR] ${reason}`);
+        deepseekNotice = `[AVISO OBRIGATÃ“RIO AO USUÃRIO]: A consulta automÃ¡tica obrigatÃ³ria ao DeepSeek Web falhou (${reason}). Reporte este erro ao usuÃ¡rio na resposta.`;
+      }
+    }
+
     let promptText = msgs.length <= 1
-      ? String(lastUser?.content || '')
+      ? lastUserText
       : msgs.map(m => `[${m.role || 'user'}]: ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')}`).join('\n\n');
+    if (deepseekNotice) {
+      promptText = `${deepseekNotice}\n\n${promptText}`;
+    }
     if (isLiveVoice) {
       promptText = `Modo JARVIS-LIVE (conversa por voz em PT-BR, custo zero):\nResponda como um humano conversando: no mÃ¡ximo 1 a 3 frases curtas, naturais e diretas. NÃƒO leia cÃ³digo, listas longas, asteriscos, markdown, URLs ou caminhos de arquivo; se executar algo, apenas diga em voz natural o resultado essencial.\n\n${promptText}`;
     } else {
@@ -697,7 +723,8 @@ const server = http.createServer(async (req, res) => {
     if (hasTools) {
       const startedTools = Date.now();
       const gateMsg = { role: 'system', content: 'EXIGÃŠNCIA OBRIGATÃ“RIA DE AVANÃ‡O: antes de executar cada ferramenta/comando, valide fatos e sintaxe (use busca web se necessÃ¡rio) e garanta confianÃ§a >= 9/10.' };
-      const gatedBody = { ...body, messages: [gateMsg, ...msgs] };
+      const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];
+      const gatedBody = { ...body, messages: [...extraMsgs, ...msgs] };
       const pipeUpstream = async (upRes, nodeName, provName, modelName) => {
         res.writeHead(upRes.status, {
           'Content-Type': upRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
