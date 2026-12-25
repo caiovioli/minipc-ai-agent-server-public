@@ -775,6 +775,24 @@ const server = http.createServer(async (req, res) => {
     const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime/i.test(lastUserRaw.slice(0, 500));
     let deepseekNotice = '';
 
+    const toSlug = (txt) => String(txt || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 42);
+
+    const extractConversationSlug = (reqBody, rawText, fallbackText) => {
+      const labelMatch = String(rawText || '').match(/"(?:conversationLabel|sessionTitle|topic|label)"\s*:\s*"([^"]{3,80})"/i);
+      const rawCandidate = reqBody?.conversation_label || reqBody?.session_title || labelMatch?.[1] || '';
+      let slug = toSlug(rawCandidate);
+      if (!slug || /^(main|chat|default|webchat|session|openclaw|continue)$/.test(slug)) {
+        slug = toSlug(fallbackText);
+      }
+      return slug || 'conversa-jarvis';
+    };
+    let convSlug = extractConversationSlug(body, lastUserRaw, cleanObjective);
+
     const buildConversationTranscript = (allMsgs) => {
       const lines = [];
       const slice = allMsgs.slice(-16);
@@ -935,12 +953,18 @@ const server = http.createServer(async (req, res) => {
 
     // 1. New human request -> synthesize full conversation handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2) {
-      const handoffPath = path.join(HANDOFFS_DIR, `${tsTag}-handoff.md`);
-      const planPath = path.join(HANDOFFS_DIR, `${tsTag}-deepseek-plan.md`);
-      const workspacePlanPath = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md';
       const transcript = buildConversationTranscript(msgs);
       const skillsCtx = getRelevantSkillsContext(cleanObjective);
       const smartSummary = await synthesizeSmartHandoff(cleanObjective, transcript, skillsCtx);
+      const consolidatedTitle = (smartSummary.match(/###\s*Objetivo Real Consolidado\s*\n+([^\n]+)/i)?.[1] || cleanObjective).replace(/^[-*]\s*/, '');
+      convSlug = extractConversationSlug(body, lastUserRaw, consolidatedTitle);
+
+      const handoffPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-handoff.md`);
+      const planPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-plan.md`);
+      const namedPlansDir = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans';
+      if (!fs.existsSync(namedPlansDir)) fs.mkdirSync(namedPlansDir, { recursive: true });
+      const workspacePlanPath = path.join(namedPlansDir, `${convSlug}-latest-plan.md`);
+      const latestFallbackPlanPath = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md';
 
       const findProjectFilesFromContext = (ctxText) => {
         const wsRoot = 'C:\\ai-server\\workspaces\\ia-first';
@@ -961,10 +985,10 @@ const server = http.createServer(async (req, res) => {
         return picked;
       };
       const projectFiles = findProjectFilesFromContext(`${cleanObjective}\n${transcript}`);
-      const dlDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-downloads', tsTag);
+      const dlDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-downloads', `${tsTag}-${convSlug}`);
 
       const handoffMd = [
-        `# Handoff Contextualizado para DeepSeek — ${new Date().toISOString()}`,
+        `# Handoff Contextualizado para DeepSeek (${convSlug}) — ${new Date().toISOString()}`,
         '',
         '## Última Mensagem do Usuário',
         cleanObjective,
@@ -993,9 +1017,12 @@ const server = http.createServer(async (req, res) => {
         );
         const dsPlan = String(dsOut || '').trim();
         const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
-        const planDoc = `# Resposta DeepSeek — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
+        const planDoc = `# Resposta DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
         fs.writeFileSync(planPath, planDoc, 'utf8');
-        try { fs.writeFileSync(workspacePlanPath, planDoc, 'utf8'); } catch {}
+        try {
+          fs.writeFileSync(workspacePlanPath, planDoc, 'utf8');
+          fs.writeFileSync(latestFallbackPlanPath, planDoc, 'utf8');
+        } catch {}
         extractAndSaveDeepseekLearnings(dsPlan);
         const dlLinks = [handoffPath, planPath, ...downloadedFiles, ...projectFiles]
           .map(fp => {
@@ -1015,7 +1042,7 @@ const server = http.createServer(async (req, res) => {
             '',
             `INSTRUCAO DE EXECUCAO CIRURGICA POR ETAPAS: Interprete o plano/raciocinio do DeepSeek (mesmo se parcial) e avance por etapas. Ao modificar arquivos existentes, faca substituicoes cirurgicas localizadas nos trechos necessarios (nao espere o arquivo inteiro reescrito nem reescreva tudo do zero). Leia ${workspacePlanPath} se precisar ver o restante.`,
             `EXIBICAO OBRIGATORIA DE DOWNLOAD NA CONVERSA: Sempre que citar, criar ou alterar qualquer arquivo na resposta ao usuario, inclua obrigatoriamente links clicaveis de download: [Baixar <nome>](url) usando os links de [LINKS DE DOWNLOAD NA CONVERSA] acima E, quando publicado no GitHub, o link de download do GitHub (https://raw.githubusercontent.com/<GITHUB_USER>/<repo>/main/<arquivo> ou blob/main/<arquivo>).`,
-            `REGRA OBRIGATORIA DE AUDITORIA PRE-ENTREGA (SINTAXE + ARQUIVO COMPLETO + ATE 10 CICLOS, ACEITE > 9/10): Antes de responder que esta pronto: (1) verifique erros de sintaxe (node --check / py_compile / validacao HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) envie o ARQUIVO COMPLETO ja editado para auditoria no DeepSeek: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_COMPLETO_EDITADO> "Audite o arquivo completo editado contra o objetivo '${cleanObjective.slice(0, 180)}' e regras.md buscando nota 10/10. Aponte qualquer bug ou melhoria e de uma nota de 0 a 10. So aprove se > 9/10." Salve em ${HANDOFFS_DIR}\\${tsTag}-deepseek-review.md; (3) se a nota for <= 9/10 ou houver melhorias sugeridas, aplique-as cirurgicamente, revalide sintaxe e repita a auditoria — limitado a no maximo 10 ciclos. Apos nota > 9/10, publique em repositorio GitHub PUBLICO (--public) com link externo (GitHub Pages se HTML) + logs (${HANDOFFS_DIR}) + docs.`
+            `REGRA OBRIGATORIA DE AUDITORIA PRE-ENTREGA (SINTAXE + ARQUIVO COMPLETO + ATE 10 CICLOS, ACEITE > 9/10): Antes de responder que esta pronto: (1) verifique erros de sintaxe (node --check / py_compile / validacao HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) envie o ARQUIVO COMPLETO ja editado para auditoria no DeepSeek: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_COMPLETO_EDITADO> "Audite o arquivo completo editado contra o objetivo '${cleanObjective.slice(0, 180)}' e regras.md buscando nota 10/10. Aponte qualquer bug ou melhoria e de uma nota de 0 a 10. So aprove se > 9/10." Salve em ${HANDOFFS_DIR}\\${tsTag}-${convSlug}-deepseek-review.md; (3) se a nota for <= 9/10 ou houver melhorias sugeridas, aplique-as cirurgicamente, revalide sintaxe e repita a auditoria — limitado a no maximo 10 ciclos. Apos nota > 9/10, publique em repositorio GitHub PUBLICO (--public) com link externo (GitHub Pages se HTML) + logs (${HANDOFFS_DIR}) + docs.`
           ].join('\n');
         }
       } catch (dsErr) {
@@ -1028,13 +1055,13 @@ const server = http.createServer(async (req, res) => {
 
     // 2. Tool / PS result turn -> save timestamped exec log .md; if failed/incomplete, consult DeepSeek with regras.md + exec-log.md for next steps
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'tool') {
-      const execLogPath = path.join(HANDOFFS_DIR, `${tsTag}-exec-log.md`);
+      const execLogPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-exec-log.md`);
       const toolOut = String(typeof lastMsg.content === 'string' ? lastMsg.content : JSON.stringify(lastMsg.content || '')).slice(0, 4000);
-      fs.writeFileSync(execLogPath, `# Log de Execucao (PS/Tool) — ${new Date().toISOString()}\n\n\`\`\`text\n${toolOut}\n\`\`\`\n`, 'utf8');
+      fs.writeFileSync(execLogPath, `# Log de Execucao (${convSlug}) — ${new Date().toISOString()}\n\n\`\`\`text\n${toolOut}\n\`\`\`\n`, 'utf8');
 
       if (/error|denied|failed|exception|timeout|falhou/i.test(toolOut)) {
         try {
-          const recPath = path.join(HANDOFFS_DIR, `${tsTag}-deepseek-recovery.md`);
+          const recPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-recovery.md`);
           const recArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
           if (fs.existsSync(REGRAS_PATH)) recArgs.push('--file', REGRAS_PATH);
           recArgs.push('--file', execLogPath, `Objetivo: ${cleanObjective.slice(0, 500)}. O passo anterior falhou conforme o log .md anexado. Siga regras.md e forneca os novos passos para corrigir e concluir.`);
