@@ -847,7 +847,7 @@ const server = http.createServer(async (req, res) => {
         const outStr = await new Promise((resolve, reject) => {
           const proc = spawn(HERMES_PY, [HERMES_SCRIPT], { stdio: ['pipe', 'pipe', 'pipe'] });
           let out = '', err = '';
-          const timer = setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} reject(new Error('Hermes timeout')); }, 25000);
+          const timer = setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} reject(new Error('Hermes timeout')); }, 45000);
           proc.stdout.on('data', d => { out += d; });
           proc.stderr.on('data', d => { err += d; });
           proc.on('close', code => { clearTimeout(timer); code === 0 ? resolve(out) : reject(new Error(err || `exit ${code}`)); });
@@ -1033,7 +1033,7 @@ const server = http.createServer(async (req, res) => {
         const { stdout: dsOut } = await execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
           dsArgs,
-          { timeout: 135000, maxBuffer: 2 * 1024 * 1024 }
+          { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }
         );
         const dsPlan = String(dsOut || '').trim();
         const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
@@ -1088,13 +1088,16 @@ const server = http.createServer(async (req, res) => {
           const { stdout: recOut } = await execFileAsync(
             'C:\\ai-server\\node24\\node.exe',
             recArgs,
-            { timeout: 110000, maxBuffer: 2 * 1024 * 1024 }
+            { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }
           );
           const recPlan = String(recOut || '').trim();
           fs.writeFileSync(recPath, `# Recuperacao DeepSeek — ${new Date().toISOString()}\n\n- **Exec Log:** \`${execLogPath}\`\n\n---\n\n${recPlan}\n`, 'utf8');
           extractAndSaveDeepseekLearnings(recPlan);
-          const firstErrLine = toolOut.split(/\r?\n/).find(l => /error|denied|failed|exception|timeout|falhou/i.test(l));
-          if (firstErrLine) appendLearningToRegras(`Evitar falha observada em execucao: ${firstErrLine.slice(0, 140)}`);
+          const firstErrLine = toolOut.split(/\r?\n/).find(l => /error|denied|failed|exception|timeout|falhou|escapes sandbox|allowlist/i.test(l));
+          if (firstErrLine) {
+            const contornoLine = recPlan.split(/\r?\n/).find(l => /^\s*[-*]|\b(?:usar|contorn|solucao|substitu|ia-first)\b/i.test(l)) || 'consultar DeepSeek recovery e aplicar contorno dentro do sandbox ia-first';
+            appendLearningToRegras(`BLOQUEIO: ${firstErrLine.slice(0, 100)} -> CONTORNO: ${contornoLine.replace(/^\s*[-*]\s*/, '').slice(0, 110)}`);
+          }
           if (recPlan) {
             deepseekNotice = `[EXEC LOG]: ${execLogPath}\n[NOVOS PASSOS DEEPSEEK]: ${recPath}\n\n${recPlan.slice(0, 2500)}`;
           }
@@ -1164,7 +1167,7 @@ const server = http.createServer(async (req, res) => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
           body: JSON.stringify({ ...gatedBody, model: 'tools' }),
-          signal: AbortSignal.timeout(25000)
+          signal: AbortSignal.timeout(45000)
         });
         if (fRes.ok) {
           return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools');
@@ -1246,7 +1249,7 @@ const server = http.createServer(async (req, res) => {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
-                signal: AbortSignal.timeout(55000)
+                signal: AbortSignal.timeout(180000)
               });
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls sequencial para ${gw.worker_id} (${gw.provider}/${gwModel}, papel=${avellRole}, keep_alive=0).`);
@@ -1262,7 +1265,7 @@ const server = http.createServer(async (req, res) => {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
-                signal: AbortSignal.timeout(55000)
+                signal: AbortSignal.timeout(180000)
               });
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}, keep_alive=0, meta>=15t/s) após indisponibilidade da nuvem.`);

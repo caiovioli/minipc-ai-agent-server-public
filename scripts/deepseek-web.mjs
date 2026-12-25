@@ -183,7 +183,7 @@ try {
     await input.fill(fullPrompt);
     await page.keyboard.press('Enter');
 
-    const deadline = Date.now() + 75000;
+    const deadline = Date.now() + 120000;
     let lastText = '';
     let lastAllText = '';
     let bestPartialText = '';
