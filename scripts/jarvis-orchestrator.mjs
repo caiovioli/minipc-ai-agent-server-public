@@ -736,13 +736,13 @@ const server = http.createServer(async (req, res) => {
       fs.writeFileSync(handoffPath, handoffMd, 'utf8');
 
       try {
-        const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
+        const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
         if (fs.existsSync(REGRAS_PATH)) dsArgs.push('--file', REGRAS_PATH);
         dsArgs.push('--file', handoffPath, 'Leia regras.md e o handoff .md anexados. Siga a rubrica >= 9/10 de regras.md e forneca os passos objetivos e comandos PowerShell.');
         const { stdout: dsOut } = await execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
           dsArgs,
-          { timeout: 110000, maxBuffer: 2 * 1024 * 1024 }
+          { timeout: 135000, maxBuffer: 2 * 1024 * 1024 }
         );
         const dsPlan = String(dsOut || '').trim();
         fs.writeFileSync(planPath, `# Resposta DeepSeek — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n\n---\n\n${dsPlan}\n`, 'utf8');
@@ -773,7 +773,7 @@ const server = http.createServer(async (req, res) => {
           const { stdout: recOut } = await execFileAsync(
             'C:\\ai-server\\node24\\node.exe',
             recArgs,
-            { timeout: 90000, maxBuffer: 2 * 1024 * 1024 }
+            { timeout: 110000, maxBuffer: 2 * 1024 * 1024 }
           );
           const recPlan = String(recOut || '').trim();
           fs.writeFileSync(recPath, `# Recuperacao DeepSeek — ${new Date().toISOString()}\n\n- **Exec Log:** \`${execLogPath}\`\n\n---\n\n${recPlan}\n`, 'utf8');

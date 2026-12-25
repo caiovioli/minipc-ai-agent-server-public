@@ -47,7 +47,7 @@ async function inspectAndRecoverPage(page) {
 
   // 2. Click "Tentar novamente" / "Try again" / "Retry" / "Regenerate" if visible
   const retryBtn = page.locator(
-    'button:has-text("Tentar novamente"), button:has-text("Try again"), button:has-text("Retry"), button:has-text("Regenerate"), button:has-text("Regenerar"), [aria-label*="Try again"], [aria-label*="Tentar novamente"], [aria-label*="Regenerate"]'
+    'button:has-text("Tentar novamente"), button:has-text("Try again"), button:has-text("Retry"), button:has-text("Regenerate"), button:has-text("Regenerar"), [role="button"]:has-text("Retry"), [role="button"]:has-text("Tentar novamente"), [aria-label*="Try again"], [aria-label*="Tentar novamente"], [aria-label*="Regenerate"]'
   ).first();
   if (await retryBtn.isVisible({ timeout: 500 }).catch(() => false)) {
     await retryBtn.click().catch(() => {});
@@ -55,14 +55,14 @@ async function inspectAndRecoverPage(page) {
   }
 
   // 3. Check page text for conversation limit / busy / login state
-  const bodyText = (await page.locator('body').innerText().catch(() => '')).slice(-1000);
+  const bodyText = (await page.locator('body').innerText().catch(() => '')).slice(-1200);
   if (/sign in|log in|entrar|fazer login|captcha|verify you are human/i.test(bodyText) && !(await page.locator('textarea').first().isVisible({ timeout: 500 }).catch(() => false))) {
     return 'needs_login';
   }
   if (/conversation.*(long|limit)|reach(ed)?.*limit|too many messages/i.test(bodyText)) {
     return 'hit_limit';
   }
-  if (/server is busy|network error|something went wrong|ocorreu um erro/i.test(bodyText)) {
+  if (/failed to load message|falha ao carregar|server is busy|network error|something went wrong|ocorreu um erro/i.test(bodyText)) {
     return 'transient_error';
   }
   return 'none';
@@ -170,18 +170,20 @@ try {
         stableMs = 0;
         continue;
       }
-      if (recovery === 'hit_limit' || (recovery === 'transient_error' && !lastText)) {
+      if (recovery === 'hit_limit' || recovery === 'transient_error') {
         needRestart = true;
         break;
       }
 
+      const isGenerating = await page.locator('[aria-label*="Stop"], button:has-text("Stop"), button:has-text("Parar")').first().isVisible({ timeout: 200 }).catch(() => false);
       const count = await page.locator(msgSelector).count();
       if (count > beforeCount) {
         const allTexts = await page.locator(msgSelector).allInnerTexts().catch(() => []);
-        const txt = allTexts.slice(beforeCount).join('\n').trim();
-        if (txt && txt === lastText) {
+        const newBlocks = allTexts.slice(beforeCount).map(t => t.trim()).filter(Boolean);
+        const txt = (newBlocks.length > 1 ? newBlocks[newBlocks.length - 1] : (newBlocks[0] || '')).trim();
+        if (txt && txt === lastText && !isGenerating) {
           stableMs += 700;
-          if (stableMs >= 4000) {
+          if (stableMs >= 2800) {
             console.log(txt);
             process.exit(0);
           }
