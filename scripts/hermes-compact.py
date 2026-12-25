@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 import sys
 
@@ -19,7 +19,7 @@ def load_freelm_key() -> str:
 
 
 def main() -> int:
-    raw = sys.stdin.read().strip()
+    raw = sys.stdin.read().lstrip("\ufeff").strip()
     if not raw:
         print("[]")
         return 0
@@ -74,4 +74,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
