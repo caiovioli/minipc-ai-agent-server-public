@@ -799,14 +799,14 @@ const server = http.createServer(async (req, res) => {
       .slice(0, 42);
 
     const extractConversationSlug = (reqBody, rawText, fallbackText, allowFallbackActive = false) => {
+      if (allowFallbackActive && lastActiveConvSlug && lastActiveConvSlug !== 'conversa-jarvis') {
+        return lastActiveConvSlug;
+      }
       const labelMatch = String(rawText || '').match(/"(?:conversationLabel|sessionTitle|topic|label)"\s*:\s*"([^"]{3,80})"/i);
       const rawCandidate = reqBody?.conversation_label || reqBody?.session_title || labelMatch?.[1] || '';
       let slug = toSlug(rawCandidate);
       if (!slug || /^(main|chat|default|webchat|session|openclaw|continue)$/.test(slug)) {
         slug = toSlug(fallbackText);
-      }
-      if ((!slug || /^(continue|ok|sim|nao|faz)$/.test(slug)) && allowFallbackActive && lastActiveConvSlug) {
-        return lastActiveConvSlug;
       }
       if (slug) lastActiveConvSlug = slug;
       return slug || lastActiveConvSlug || 'conversa-jarvis';
@@ -1041,7 +1041,7 @@ const server = http.createServer(async (req, res) => {
         if (fs.existsSync(REGRAS_PATH)) rmArgs.push('--file', REGRAS_PATH);
         rmArgs.push('--file', handoffPath);
         for (const pf of projectFiles) rmArgs.push('--file', pf);
-        rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap Recursivo ultra detalhado e robusto em passos numerados (1., 2., 3., ... ate 15 passos atomicos conforme a complexidade) para cumprir o objetivo com nota 10/10. NAO gere o codigo final ainda — apenas o Roadmap numerado.');
+        rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap numerado calibrado pela complexidade (tarefa simples: 3 a 4 passos; media: 5 a 8 passos; complexa: 8 a 15 passos atomicos). NAO gere o codigo final agora — apenas o Roadmap numerado.');
         const rmStarted = Date.now();
         const { stdout: rmOut } = await execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 });
         const rmSec = ((Date.now() - rmStarted) / 1000).toFixed(1);
@@ -1059,7 +1059,7 @@ const server = http.createServer(async (req, res) => {
 
         // Fase B (Passo 1/N): continua no mesmo chat DeepSeek pedindo somente os comandos/edicoes do Passo 1
         const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--download-dir', dlDir];
-        dsArgs.push(`Agora execute o PASSO 1/${totalSteps} do Roadmap acima: "${step1Desc}". Forneca SOMENTE os comandos PowerShell / edicoes cirurgicas exatas para concluir este Passo 1/${totalSteps} com nota >= 9/10.`);
+        dsArgs.push(`Agora execute o PASSO 1/${totalSteps} do Roadmap acima: "${step1Desc}". Indique acoes para tool write/edit ou comandos simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
         const dsStarted = Date.now();
         const { stdout: dsOut } = await execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
