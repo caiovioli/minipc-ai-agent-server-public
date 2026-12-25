@@ -5,6 +5,7 @@
 ---
 
 ## [2026-12-25] — Expansão IA-FIRST & Auditoria Operacional
+- Tornado o **Quality Gate >= 9/10** uma exigência obrigatória em SOUL.md (ia-first e jarvis) e no núcleo de jarvis-orchestrator.mjs (inclusive no fluxo hasTools), removendo a skill opcional quality-gate-9-10.
 - Implementado **Quality Gate >= 9/10** (eviewAndRefineQuality no jarvis-orchestrator.mjs + skill quality-gate-9-10) com revisão por IA supervisora, refinamento automático e validação web antes da execução/entrega.
 - Adicionado failover automático de 	ool_calls no jarvis-orchestrator.mjs: quando o FreeLM retornar 503/429/timeout, o Jarvis encaminha automaticamente para workers GPU online (vell-gpu/ollama-2060) com suporte nativo a 	ool_calls; reduzido maxWait de 55s para 12s em reelm-server.mjs.
 - Auditoria completa e otimizações aplicadas (docs/AUDIT_AND_OPTIMIZATIONS.md): probe automático de saúde dos workers a cada 30s (probeWorkers) + ordenação por last_tps + telemetria hasTools no jarvis-orchestrator.mjs; endurecimento de openclaw.json (strictInlineEval=true, lockoutMs=300000, limpeza de plugin nthropic); RemoteSigned no PowerShell e limpeza de C:\ai-server\tmp\.
@@ -28,6 +29,7 @@
 ## [2026-12-16] — Implantação Inicial e Homologação
 - Implantação base no `<HOSTNAME>`: OpenCode `v2.5.1` (`4096`), FreeLM `v0.7.2` (`4000`, `freelm-server.mjs`), OpenClaw `2026.12.13`, Tailscale Unattended e tarefas `MiniPC-AI-*`.
 - Adotado protocolo permanente `TERMINAL-60` (teto rígido de `300s`) e política `R$ 0` em `C:\ProgramData\opencode\opencode.json`.
+
 
 
 

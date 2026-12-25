@@ -693,9 +693,11 @@ const server = http.createServer(async (req, res) => {
     const compId = 'chatcmpl-' + crypto.randomUUID().slice(0, 12);
     const created = Math.floor(Date.now() / 1000);
 
-    // When OpenClaw sends native tool definitions, try FreeLM first; if 503/429/error, fail over automatically to online GPU workers (AVELL/LIAN-LI)
+    // When OpenClaw sends native tool definitions, enforce mandatory >= 9/10 gate and try FreeLM first; fail over to online GPU workers
     if (hasTools) {
       const startedTools = Date.now();
+      const gateMsg = { role: 'system', content: 'EXIGÃŠNCIA OBRIGATÃ“RIA DE AVANÃ‡O: antes de executar cada ferramenta/comando, valide fatos e sintaxe (use busca web se necessÃ¡rio) e garanta confianÃ§a >= 9/10.' };
+      const gatedBody = { ...body, messages: [gateMsg, ...msgs] };
       const pipeUpstream = async (upRes, nodeName, provName, modelName) => {
         res.writeHead(upRes.status, {
           'Content-Type': upRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
@@ -719,7 +721,7 @@ const server = http.createServer(async (req, res) => {
         const fRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-          body: JSON.stringify({ ...body, model: 'tools' }),
+          body: JSON.stringify({ ...gatedBody, model: 'tools' }),
           signal: AbortSignal.timeout(35000)
         });
         if (fRes.ok) {
