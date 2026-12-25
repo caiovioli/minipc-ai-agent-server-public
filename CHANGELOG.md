@@ -36,17 +36,13 @@
 - Implantação base no `<HOSTNAME>`: OpenCode `v2.5.1` (`4096`), FreeLM `v0.7.2` (`4000`, `freelm-server.mjs`), OpenClaw `2026.12.13`, Tailscale Unattended e tarefas `MiniPC-AI-*`.
 - Adotado protocolo permanente `TERMINAL-60` (teto rígido de `300s`) e política `R$ 0` em `C:\ProgramData\opencode\opencode.json`.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+## 2026-12-25 (Atualização Jarvis + DeepSeek + Avell GTX 1650)
+- **Handoff & Regras Vivas (docs/regras.md)**: envio conjunto de egras.md + <ts>-handoff.md ao DeepSeek Web com rubrica explícita (>= 9/10), auto-alimentação de aprendizados e preservação de raciocínio parcial ([DEEPSEEK_PARCIAL_RACIOCINIO]).
+- **DeepSeek Web (scripts/deepseek-web.mjs)**: ativação automática de Pensamento Profundo + Pesquisa inteligente, detecção/retry de Failed to load message, captura do bloco final após término da geração e --new automático por nova tarefa humana.
+- **Auditoria Pré-Entrega & GitHub Público**: exigência obrigatória de auditoria no DeepSeek buscando 10/10 (aceite apenas > 9/10) e publicação em repositório GitHub público com link externo.
+- **Failover GPU Avell (NVIDIA GeForce GTX 1650, 4096 MiB / 2777 MiB livres)**:
+  - Repasse completo do plano DeepSeek (extraMsgs + .jarvis-latest-plan.md no workspace) ao failover GPU.
+  - Especialização sequencial por papel com keep_alive: 0: Raciocínio (exaone-deep:2.4b @ 68.53 t/s) -> Coding/Tools (qwen2.5-coder:3b @ 36.74-45.90 t/s) -> Orquestração (qwen2.5:1.5b @ 59.65 t/s).
+  - Removidos modelos que estouraram VRAM/RAM ou deram timeout (
+emotron-mini:4b, 
+emotron-3-nano:4b, qwen3.5:2b, llama3.2:3b, gemma4:e2b).

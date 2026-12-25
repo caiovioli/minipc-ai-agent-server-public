@@ -50,6 +50,7 @@ Para o Jarvis considerar sua resposta aprovada (**nota >= 9/10**), cumpra todos 
 ## 5. Aprendizados Auto-Alimentados
 - `[2026-12-25]` Prompts do OpenClaw chegam com blocos `OpenClaw runtime context` e `openclaw.inbound_meta.v2`; o Jarvis já extrai apenas o objetivo humano antes de gerar o `handoff.md`.
 - `[2026-12-25]` Em scripts Python/PowerShell no Windows, sempre forçar UTF-8 (`encoding='utf-8'` / `-Encoding utf8`) para evitar corrupção de acentos.
+- `[2026-12-25]` GPU da `avell-gpu` é `NVIDIA GeForce GTX 1650` (`4096 MiB` total / `2777 MiB` livres): modelos acima de ~`2.1 GiB` em VRAM (como `nemotron-mini:4b`, `nemotron-3-nano:4b`, `qwen3.5:2b`, `gemma4:e2b`) estouram para RAM ou dão timeout e foram removidos; manter apenas `exaone-deep:2.4b` (`68.53 t/s`) e `qwen2.5-coder:3b` (`36.74-45.90 t/s`) ou menores, sempre com `keep_alive: 0` e execução sequencial.
 - `[2026-12-25]` Evitar falha observada em execucao: {"status":"error","tool":"exec","error":"exec denied: allowlist miss","code":"SYSTEM_RUN_DENIED"}
 - `[2026-12-25]` Evitar falha observada em execucao: {"status":"error","tool":"read","error":"Path escapes sandbox root (C:\\ai-server\\workspaces\\ia-first): C:\\ai-server\\docs\\regras.md. Us
 
