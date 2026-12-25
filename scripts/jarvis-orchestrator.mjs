@@ -747,7 +747,45 @@ const server = http.createServer(async (req, res) => {
       return lines.join('\n').slice(-6500);
     };
 
+    const compactWithHermes = async (rawText, purpose = 'compactacao de contexto') => {
+      const HERMES_PY = 'C:\\ai-server\\hermes\\.venv\\Scripts\\python.exe';
+      if (!fs.existsSync(HERMES_PY)) return '';
+      const snippet = String(rawText || '').slice(-14000);
+      if (snippet.length < 1500) return '';
+      const hPrompt = [
+        `Tarefa (${purpose}): compacte o historico/contexto abaixo em no maximo 2200 caracteres em portugues.`,
+        'Preserve obrigatoriamente: objetivo atual, arquivos criados/editados (caminhos exatos), erros recentes, decisoes tomadas e o que falta fazer.',
+        'Responda apenas com o resumo compactado em bullets objetivos.',
+        '',
+        snippet
+      ].join('\n');
+      const attempts = [
+        { baseUrl: 'http://127.0.0.1:4000/v1', model: 'fast', key: FREELM_KEY || 'freelm' },
+        { baseUrl: 'http://127.0.0.1:11435/v1', model: 'qwen2.5:1.5b', key: 'ollama-avell' }
+      ];
+      for (const att of attempts) {
+        try {
+          const { stdout } = await execFileAsync(
+            HERMES_PY,
+            ['-m', 'hermes_cli.main', 'chat', '-q', hPrompt, '--oneshot', '-Q', '-m', att.model, '--provider', 'custom', '--base-url', att.baseUrl, '--in', 'C:\\ai-server\\workspaces\\ia-first'],
+            { timeout: 22000, maxBuffer: 1024 * 1024, env: { ...process.env, OPENAI_API_KEY: att.key, HERMES_API_TIMEOUT: '20' } }
+          );
+          const out = String(stdout || '').trim();
+          if (out && out.length > 60) {
+            logEvent('', '', 'info', `Hermes compactou contexto (${purpose}) via ${att.model} (${snippet.length} -> ${out.length} chars).`);
+            return out.slice(0, 2600);
+          }
+        } catch {}
+      }
+      return '';
+    };
+
     const synthesizeSmartHandoff = async (latestMsg, transcript) => {
+      let effectiveTranscript = transcript;
+      if (transcript && transcript.length > 3500) {
+        const hermesCompacted = await compactWithHermes(transcript, 'handoff OpenClaw -> DeepSeek');
+        if (hermesCompacted) effectiveTranscript = hermesCompacted;
+      }
       const synthSystem = [
         'Você é o Preparador de Handoff do Jarvis.',
         'Analise TODO o histórico da conversa do OpenClaw abaixo + a última mensagem do usuário.',
@@ -761,7 +799,7 @@ const server = http.createServer(async (req, res) => {
         '### Ponto Atual / Pendências',
         '(onde parou e o que o usuário está pedindo agora)'
       ].join('\n');
-      const synthUser = `Última mensagem do usuário: "${latestMsg}"\n\nHistórico da conversa no OpenClaw:\n${transcript || '(primeira mensagem da conversa)'}`;
+      const synthUser = `Última mensagem do usuário: "${latestMsg}"\n\nHistórico da conversa no OpenClaw:\n${effectiveTranscript || '(primeira mensagem da conversa)'}`;
 
       // 1) Tenta FreeLM rápido (nuvem)
       try {
@@ -956,7 +994,16 @@ const server = http.createServer(async (req, res) => {
       // Failover to online remote GPU workers (never Mini-PC 11434) with native OpenAI tool_calls AND full DeepSeek plan
       const gpuWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider IN ('ollama-avell','ollama-2060') ORDER BY COALESCE(last_tps, 0) DESC").all();
       const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
-      const nonSysMsgs = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer').slice(-4);
+      const allNonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
+      let nonSysMsgs = allNonSys.slice(-4);
+      const totalChars = [...extraMsgs, ...sysMsgs, ...allNonSys].reduce((acc, m) => acc + (typeof m?.content === 'string' ? m.content.length : JSON.stringify(m?.content || '').length), 0);
+      if (totalChars > 9500 && allNonSys.length > 2) {
+        const olderText = allNonSys.slice(0, -2).map(m => `[${m.role}]: ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')}`).join('\n');
+        const hermesSummary = await compactWithHermes(olderText, 'failover GPU 16k');
+        if (hermesSummary) {
+          nonSysMsgs = [{ role: 'system', content: `[HERMES RESUMO COMPACTADO DO HISTORICO]:\n${hermesSummary}` }, ...allNonSys.slice(-2)];
+        }
+      }
       const compactForGpu16k = (arr) => {
         let budget = 9500;
         const out = [];

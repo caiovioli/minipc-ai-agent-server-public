@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Scoped on-demand runner for Hermes Agent on DESKTOP-H99S3IU.
+  Scoped on-demand runner for Hermes Agent on <HOSTNAME>.
   Exits immediately after completing the single-shot task (0 MB idle RAM).
 #>
 param(
@@ -14,7 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$forbiddenPattern = '(?i)(179\.0\.177\.146|<prod_vps_key>|id_ed25519|C:[\\/]FiveM|<PROTECTED_SERVICE>-|<PROTECTED_LAB>-|MariaDB|3307|actions-runner|<PROTECTED_SERVICE>-Backups|C:[\\/]node_env|secrets|\.env\b|OPENCLAW_GATEWAY_PASSWORD|FREELM_SERVER_KEY|OPENCODE_PASSWORD|\.key\.pem|minipc-local-ca\.key|Remove-Item|\brm\b|\bdel\b|\brmdir\b|Format-Volume|Clear-Disk|Restart-Computer|Stop-Computer|\bshutdown\b|Stop-Service|Remove-ScheduledTask|Unregister-ScheduledTask|openclaw\.json|credentials\.sqlite|auth\s+token|approvals\s+set|exec-policy\s+set|config\s+set|\.openclaw\\)'
+$forbiddenPattern = '(?i)(179\.0\.177\.146|topwanted_vps|id_ed25519|C:[\\/]FiveM|TopWanted-|QboxOriginal-|MariaDB|3307|actions-runner|TopWanted-Backups|C:[\\/]node_env|secrets|\.env\b|OPENCLAW_GATEWAY_PASSWORD|FREELM_SERVER_KEY|OPENCODE_PASSWORD|\.key\.pem|minipc-local-ca\.key|Remove-Item|\brm\b|\bdel\b|\brmdir\b|Format-Volume|Clear-Disk|Restart-Computer|Stop-Computer|\bshutdown\b|Stop-Service|Remove-ScheduledTask|Unregister-ScheduledTask|openclaw\.json|credentials\.sqlite|auth\s+token|approvals\s+set|exec-policy\s+set|config\s+set|\.openclaw\\)'
 
 if ($Prompt -match $forbiddenPattern -or $WorkDir -match $forbiddenPattern) {
     Write-Error "BLOCKED (exit 126): Forbidden pattern detected in hermes-task.ps1."
@@ -47,8 +47,8 @@ if ($Provider -eq 'freelm') {
     }
 } else {
     if (-not $Model) { $Model = 'qwen2.5:1.5b' }
-    $baseUrl = 'http://127.0.0.1:11434/v1'
-    $apiKey = 'ollama-local'
+    $baseUrl = 'http://127.0.0.1:11435/v1'
+    $apiKey = 'ollama-avell'
     $env:OPENAI_API_KEY = $apiKey
 }
 
