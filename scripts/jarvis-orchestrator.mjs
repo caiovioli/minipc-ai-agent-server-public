@@ -1162,6 +1162,7 @@ const server = http.createServer(async (req, res) => {
           if (fs.existsSync(rmStateFile)) {
             const st = JSON.parse(fs.readFileSync(rmStateFile, 'utf8'));
             if (st && st.currentStep < st.totalSteps) {
+              let activeRepoDir = '';
               // Checkpoint obrigatorio no GitHub antes de solicitar a proxima parte ao DeepSeek
               try {
                 const projectsRoot = 'C:\\ai-server\\workspaces\\ia-first\\projects';
@@ -1181,14 +1182,14 @@ const server = http.createServer(async (req, res) => {
                       }
                     }
                   }
-                  const repoDir = candidateDirs[0];
-                  if (repoDir) {
-                    const hasRemote = await execFileAsync(gitExe, ['-C', repoDir, 'remote'], { timeout: 5000 }).then(r => Boolean(r.stdout.trim())).catch(() => false);
+                  activeRepoDir = candidateDirs[0] || '';
+                  if (activeRepoDir) {
+                    const hasRemote = await execFileAsync(gitExe, ['-C', activeRepoDir, 'remote'], { timeout: 5000 }).then(r => Boolean(r.stdout.trim())).catch(() => false);
                     if (hasRemote) {
-                      await execFileAsync(gitExe, ['-C', repoDir, 'add', '-A'], { timeout: 10000 }).catch(() => {});
-                      await execFileAsync(gitExe, ['-C', repoDir, 'commit', '-m', `wip(step-${st.currentStep}/${st.totalSteps}): checkpoint before next DeepSeek step`], { timeout: 10000 }).catch(() => {});
-                      await execFileAsync(gitExe, ['-C', repoDir, 'push', 'origin', 'HEAD'], { timeout: 25000 }).catch(() => {});
-                      logEvent('', '', 'info', `Checkpoint GitHub salvo (${path.basename(repoDir)}) apos Passo ${st.currentStep}/${st.totalSteps}.`);
+                      await execFileAsync(gitExe, ['-C', activeRepoDir, 'add', '-A'], { timeout: 10000 }).catch(() => {});
+                      await execFileAsync(gitExe, ['-C', activeRepoDir, 'commit', '-m', `wip(step-${st.currentStep}/${st.totalSteps}): checkpoint before next DeepSeek step`], { timeout: 10000 }).catch(() => {});
+                      await execFileAsync(gitExe, ['-C', activeRepoDir, 'push', 'origin', 'HEAD'], { timeout: 25000 }).catch(() => {});
+                      logEvent('', '', 'info', `Checkpoint GitHub salvo (${path.basename(activeRepoDir)}) apos Passo ${st.currentStep}/${st.totalSteps}.`);
                     }
                   }
                 }
@@ -1199,7 +1200,25 @@ const server = http.createServer(async (req, res) => {
               const stepPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-step-${nextStep}.md`);
               const stepArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
               if (fs.existsSync(REGRAS_PATH)) stepArgs.push('--file', REGRAS_PATH);
-              stepArgs.push('--file', execLogPath, `Passo ${st.currentStep}/${st.totalSteps} concluido (e checkpoint salvo no GitHub) conforme log anexado. Agora forneca SOMENTE os comandos / edicoes cirurgicas exatas para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}" (nota >= 9/10).`);
+              stepArgs.push('--file', execLogPath);
+              // Anexa tambem os arquivos reais editados/criados recentemente para o DeepSeek ver como ficaram apos a edicao
+              const editedFiles = new Set(st.projectFiles || []);
+              try {
+                const scanDirs = ['C:\\ai-server\\workspaces\\ia-first', ...(activeRepoDir ? [activeRepoDir] : [])];
+                for (const sd of scanDirs) {
+                  if (!sd || !fs.existsSync(sd)) continue;
+                  for (const fn of fs.readdirSync(sd)) {
+                    if (!/\.(html|css|js|mjs|ts|py|ps1)$/i.test(fn) || fn.startsWith('.')) continue;
+                    const fp = path.join(sd, fn);
+                    if (fs.statSync(fp).isFile() && Date.now() - fs.statSync(fp).mtimeMs < 15 * 60 * 1000 && fs.statSync(fp).size <= 1500000) {
+                      editedFiles.add(fp);
+                    }
+                  }
+                }
+              } catch {}
+              const attachedEdited = [...editedFiles].slice(0, 2);
+              for (const ef of attachedEdited) stepArgs.push('--file', ef);
+              stepArgs.push(`Passo ${st.currentStep}/${st.totalSteps} concluido (checkpoint salvo no GitHub). Anexados: log de execucao PS/tool (${path.basename(execLogPath)}) e os arquivos atuais apos edicao (${attachedEdited.map(x => path.basename(x)).join(', ') || 'nenhum'}). Analise o resultado do PS e o estado atual dos arquivos e forneca SOMENTE as acoes/edicoes cirurgicas exatas para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}" (nota >= 9/10).`);
               const tSt0 = Date.now();
               const { stdout: stOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }));
               const stSec = ((Date.now() - tSt0) / 1000).toFixed(1);
