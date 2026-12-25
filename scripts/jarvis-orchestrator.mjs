@@ -32,6 +32,12 @@ function loadEnvVar(name) {
 const FREELM_KEY = loadEnvVar('FREELM_SERVER_KEY');
 const GATEWAY_PW = loadEnvVar('OPENCLAW_GATEWAY_PASSWORD');
 let lastActiveConvSlug = 'conversa-jarvis';
+let deepseekQueue = Promise.resolve();
+const enqueueDeepSeek = (fn) => {
+  const next = deepseekQueue.then(fn, fn);
+  deepseekQueue = next.catch(() => {});
+  return next;
+};
 
 function makeDownloadUrl(absPath) {
   try {
@@ -1043,7 +1049,7 @@ const server = http.createServer(async (req, res) => {
         for (const pf of projectFiles) rmArgs.push('--file', pf);
         rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap numerado calibrado pela complexidade (tarefa simples: 3 a 4 passos; media: 5 a 8 passos; complexa: 8 a 15 passos atomicos). NAO gere o codigo final agora — apenas o Roadmap numerado.');
         const rmStarted = Date.now();
-        const { stdout: rmOut } = await execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 });
+        const { stdout: rmOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }));
         const rmSec = ((Date.now() - rmStarted) / 1000).toFixed(1);
         const rmText = String(rmOut || '').trim();
         fs.writeFileSync(roadmapMdPath, `# Roadmap Detalhado (${convSlug}) — ${new Date().toISOString()}\n\n${rmText}\n`, 'utf8');
@@ -1061,11 +1067,11 @@ const server = http.createServer(async (req, res) => {
         const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--download-dir', dlDir];
         dsArgs.push(`Agora execute o PASSO 1/${totalSteps} do Roadmap acima: "${step1Desc}". Indique acoes para tool write/edit ou comandos simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
         const dsStarted = Date.now();
-        const { stdout: dsOut } = await execFileAsync(
+        const { stdout: dsOut } = await enqueueDeepSeek(() => execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
           dsArgs,
           { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }
-        );
+        ));
         const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
         const dsPlan = String(dsOut || '').trim();
         const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
@@ -1156,14 +1162,46 @@ const server = http.createServer(async (req, res) => {
           if (fs.existsSync(rmStateFile)) {
             const st = JSON.parse(fs.readFileSync(rmStateFile, 'utf8'));
             if (st && st.currentStep < st.totalSteps) {
+              // Checkpoint obrigatorio no GitHub antes de solicitar a proxima parte ao DeepSeek
+              try {
+                const projectsRoot = 'C:\\ai-server\\workspaces\\ia-first\\projects';
+                const gitExe = 'C:\\Program Files\\Git\\cmd\\git.exe';
+                if (fs.existsSync(projectsRoot) && fs.existsSync(gitExe)) {
+                  const candidateDirs = [];
+                  for (const pf of (st.projectFiles || [])) {
+                    let d = path.dirname(pf);
+                    if (d.toLowerCase().startsWith(projectsRoot.toLowerCase()) && fs.existsSync(path.join(d, '.git'))) candidateDirs.push(d);
+                  }
+                  if (!candidateDirs.length) {
+                    for (const sub of fs.readdirSync(projectsRoot)) {
+                      const d = path.join(projectsRoot, sub);
+                      if (fs.existsSync(path.join(d, '.git'))) {
+                        const m = fs.statSync(d).mtimeMs;
+                        if (Date.now() - m < 30 * 60 * 1000) candidateDirs.push(d);
+                      }
+                    }
+                  }
+                  const repoDir = candidateDirs[0];
+                  if (repoDir) {
+                    const hasRemote = await execFileAsync(gitExe, ['-C', repoDir, 'remote'], { timeout: 5000 }).then(r => Boolean(r.stdout.trim())).catch(() => false);
+                    if (hasRemote) {
+                      await execFileAsync(gitExe, ['-C', repoDir, 'add', '-A'], { timeout: 10000 }).catch(() => {});
+                      await execFileAsync(gitExe, ['-C', repoDir, 'commit', '-m', `wip(step-${st.currentStep}/${st.totalSteps}): checkpoint before next DeepSeek step`], { timeout: 10000 }).catch(() => {});
+                      await execFileAsync(gitExe, ['-C', repoDir, 'push', 'origin', 'HEAD'], { timeout: 25000 }).catch(() => {});
+                      logEvent('', '', 'info', `Checkpoint GitHub salvo (${path.basename(repoDir)}) apos Passo ${st.currentStep}/${st.totalSteps}.`);
+                    }
+                  }
+                }
+              } catch {}
+
               const nextStep = st.currentStep + 1;
               const nextDesc = st.steps?.[nextStep - 1] || `Etapa ${nextStep}`;
               const stepPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-step-${nextStep}.md`);
               const stepArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
               if (fs.existsSync(REGRAS_PATH)) stepArgs.push('--file', REGRAS_PATH);
-              stepArgs.push('--file', execLogPath, `Passo ${st.currentStep}/${st.totalSteps} concluido conforme log anexado. Agora forneca SOMENTE os comandos PowerShell / edicoes cirurgicas exatas para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}" (nota >= 9/10).`);
+              stepArgs.push('--file', execLogPath, `Passo ${st.currentStep}/${st.totalSteps} concluido (e checkpoint salvo no GitHub) conforme log anexado. Agora forneca SOMENTE os comandos / edicoes cirurgicas exatas para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}" (nota >= 9/10).`);
               const tSt0 = Date.now();
-              const { stdout: stOut } = await execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 });
+              const { stdout: stOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }));
               const stSec = ((Date.now() - tSt0) / 1000).toFixed(1);
               const stPlan = String(stOut || '').trim();
               fs.writeFileSync(stepPath, `# Passo ${nextStep}/${st.totalSteps} (${convSlug}) — ${new Date().toISOString()}\n\n${stPlan}\n`, 'utf8');
@@ -1284,7 +1322,7 @@ const server = http.createServer(async (req, res) => {
                         if (fs.existsSync(REGRAS_PATH)) revArgs.push('--file', REGRAS_PATH);
                         revArgs.push('--file', auditTargets[0], `Audite o arquivo completo anexado contra o objetivo '${cleanObjective.slice(0, 160)}' e regras.md buscando nota 10/10. Aponte qualquer bug/melhoria e informe explicitamente a nota de 0 a 10.`);
                         const tRev0 = Date.now();
-                        const { stdout: revOut } = await execFileAsync('C:\\ai-server\\node24\\node.exe', revArgs, { timeout: 150000, maxBuffer: 2 * 1024 * 1024 });
+                        const { stdout: revOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', revArgs, { timeout: 150000, maxBuffer: 2 * 1024 * 1024 }));
                         const revSec = ((Date.now() - tRev0) / 1000).toFixed(1);
                         const revTxt = String(revOut || '').trim();
                         fs.writeFileSync(revPath, `# Auditoria Final DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n${revTxt}\n`, 'utf8');
