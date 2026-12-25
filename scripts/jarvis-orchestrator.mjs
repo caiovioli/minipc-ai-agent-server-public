@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS jarvis_events (
 const WORKERS = [
   { worker_id: 'avell-gpu', node: 'avell', provider: 'ollama-avell', endpoint: 'http://127.0.0.1:11435' },
   { worker_id: 'lianli-rtx2060', node: 'lian-li', provider: 'ollama-2060', endpoint: 'http://127.0.0.1:11436' },
-  { worker_id: 'xiaomi-termux', node: 'xiaomi', provider: 'xiaomi-llm', endpoint: 'http://<XIAOMI_LAN_IP>:8080/v1' },
+  { worker_id: 'xiaomi-termux', node: 'xiaomi', provider: 'xiaomi-llm', endpoint: 'http://192.168.31.137:8080/v1' },
   { worker_id: 'nuvem-1', node: 'nuvem', provider: 'freelm', endpoint: 'http://127.0.0.1:4000/v1' },
   { worker_id: 'nuvem-2', node: 'nuvem', provider: 'freelm', endpoint: 'http://127.0.0.1:4000/v1' }
 ];
@@ -186,7 +186,7 @@ async function groundPromptWithWeb(prompt) {
     } catch {}
   }
   if (!snippets.length) return prompt;
-  return `Contexto web em tempo real (verificado agora):\n${snippets.join('\n\n')}\n\nSolicitaÃ§Ã£o:\n${prompt}`;
+  return `Contexto web em tempo real (verificado agora):\n${snippets.join('\n\n')}\n\nSolicitação:\n${prompt}`;
 }
 
 async function callWorkerLLM(w, modelId, prompt, { onChunk = null, idleTimeoutMs = 120000 } = {}) {
@@ -329,18 +329,18 @@ function writeMissionArtifacts(missionId) {
 
   fs.writeFileSync(path.join(mDir, 'state.json'), JSON.stringify({ mission: m, tasks }, null, 2), 'utf8');
   const md = [
-    `# MissÃ£o Jarvis: ${m.title}`,
+    `# Missão Jarvis: ${m.title}`,
     `- **ID:** \`${m.mission_id}\``,
     `- **Estado:** \`${m.state}\``,
     `- **Objetivo:** ${m.objective}`,
-    `- **Ãšltimo Commit GitHub:** \`${m.github_last_commit || 'pendente'}\``,
+    `- **Último Commit GitHub:** \`${m.github_last_commit || 'pendente'}\``,
     '',
     '## Subtarefas',
-    '| # | TÃ­tulo | Estado | Worker | Modelo | T/s | Tempo (s) |',
+    '| # | Título | Estado | Worker | Modelo | T/s | Tempo (s) |',
     '|---:|---|---|---|---|---:|---:|',
     ...tasks.map(t => `| ${t.seq} | ${t.title} | ${t.state} | ${t.assigned_worker || '-'} | ${t.assigned_model || '-'} | ${t.gen_tps ?? 'N/D'} | ${t.elapsed_ms ? (t.elapsed_ms / 1000).toFixed(1) : '-'} |`),
     '',
-    m.final_summary ? `## SÃ­ntese Final\n\n${m.final_summary}\n` : ''
+    m.final_summary ? `## Síntese Final\n\n${m.final_summary}\n` : ''
   ].join('\n');
   fs.writeFileSync(path.join(mDir, 'MISSION.md'), md, 'utf8');
 }
@@ -364,7 +364,7 @@ async function runTaskOnWorker(w, task) {
     }
 
     const groundedPrompt = await groundPromptWithWeb(`${task.prompt}${depContext}`);
-    const fullPrompt = `${groundedPrompt}\n\nResponda em portuguÃªs (PT-BR) de forma objetiva e estruturada.`;
+    const fullPrompt = `${groundedPrompt}\n\nResponda em português (PT-BR) de forma objetiva e estruturada.`;
     let lastFlush = Date.now();
     const { reply: rawReply, genTps, elapsedMs } = await callWorkerLLM(w, modelId, fullPrompt, {
       onChunk: (_delta, partial) => {
@@ -388,7 +388,7 @@ async function runTaskOnWorker(w, task) {
       .run(outFile, reply.slice(0, 1500), genTps, elapsedMs, fin, fin, task.task_id);
     db.prepare("UPDATE jarvis_workers SET state='idle', current_task_id='', consecutive_failures=0, cooldown_until=0, last_tps=?, last_error='', last_health_check=? WHERE worker_id=?")
       .run(genTps, fin, w.worker_id);
-    logEvent(task.mission_id, task.task_id, 'info', `ConcluÃ­da por ${w.worker_id} (${w.provider}/${modelId}, ${genTps ?? 'N/D'} t/s)`);
+    logEvent(task.mission_id, task.task_id, 'info', `Concluída por ${w.worker_id} (${w.provider}/${modelId}, ${genTps ?? 'N/D'} t/s)`);
 
     // Check if mission is complete
     const remaining = db.prepare("SELECT COUNT(*) as c FROM jarvis_tasks WHERE mission_id=? AND state!='completed'").get(task.mission_id).c;
@@ -397,7 +397,7 @@ async function runTaskOnWorker(w, task) {
       const summary = allT.map(x => `### ${x.seq}. ${x.title}\n${x.output_preview.slice(0, 500)}`).join('\n\n');
       db.prepare("UPDATE jarvis_missions SET state='completed', completed_at=?, updated_at=?, final_summary=? WHERE mission_id=?")
         .run(fin, fin, summary, task.mission_id);
-      logEvent(task.mission_id, '', 'info', 'MissÃ£o concluÃ­da com sucesso.');
+      logEvent(task.mission_id, '', 'info', 'Missão concluída com sucesso.');
     }
     writeMissionArtifacts(task.mission_id);
     await syncMissionToGitHub(task.mission_id, `jarvis(${task.mission_id}): complete task ${task.seq} via ${w.worker_id}`);
@@ -411,7 +411,7 @@ async function runTaskOnWorker(w, task) {
       .run(fails, cooldownUntil, errMsg, new Date().toISOString(), w.worker_id);
     db.prepare("UPDATE jarvis_tasks SET state='pending', assigned_worker='', last_error=?, updated_at=? WHERE task_id=?")
       .run(errMsg, new Date().toISOString(), task.task_id);
-    logEvent(task.mission_id, task.task_id, 'warn', `Falha em ${w.worker_id} (${w.provider}/${modelId}): ${errMsg}. Tarefa devolvida Ã  fila; cooldown ${backoffSec}s.`);
+    logEvent(task.mission_id, task.task_id, 'warn', `Falha em ${w.worker_id} (${w.provider}/${modelId}): ${errMsg}. Tarefa devolvida à fila; cooldown ${backoffSec}s.`);
   }
 }
 
@@ -486,10 +486,10 @@ async function smartChat(message, onChunk = null, onMeta = null) {
       return { ok: true, worker: w.worker_id, model: `${w.provider}/${modelId}`, gen_tps: genTps, elapsed_ms: elapsedMs, reply };
     } catch {}
   }
-  throw new Error('Todos os workers falharam ou estÃ£o em cooldown.');
+  throw new Error('Todos os workers falharam ou estão em cooldown.');
 }
 
-// Quality Gate >= 9/10: IA revisora avalia a resposta/plano e refina atÃ© atingir nota >= 9
+// Quality Gate >= 9/10: IA revisora avalia a resposta/plano e refina até atingir nota >= 9
 async function reviewAndRefineQuality(prompt, draftReply, missionId = '', taskId = '') {
   const reviewerWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider != 'ollama' ORDER BY COALESCE(last_tps, 0) DESC").all();
   if (!reviewerWorkers.length) return { reply: draftReply, score: 9, refined: false };
@@ -499,7 +499,7 @@ async function reviewAndRefineQuality(prompt, draftReply, missionId = '', taskId
   for (let round = 1; round <= 2; round++) {
     try {
       const reviewModel = await selectModelForWorker(rw, 'reasoning');
-      const reviewPrompt = `VocÃª Ã© o Revisor SÃªnior do Jarvis. Avalie a resposta abaixo para a solicitaÃ§Ã£o do usuÃ¡rio de 1 a 10 considerando precisÃ£o tÃ©cnica, seguranÃ§a, completude e clareza.\nResponda APENAS JSON vÃ¡lido: {"score": <1-10>, "feedback": "<curto>"}\n\nSolicitaÃ§Ã£o:\n${prompt.slice(0, 1200)}\n\nResposta rascunho:\n${current.slice(0, 2000)}`;
+      const reviewPrompt = `Você é o Revisor Sênior do Jarvis. Avalie a resposta abaixo para a solicitação do usuário de 1 a 10 considerando precisão técnica, segurança, completude e clareza.\nResponda APENAS JSON válido: {"score": <1-10>, "feedback": "<curto>"}\n\nSolicitação:\n${prompt.slice(0, 1200)}\n\nResposta rascunho:\n${current.slice(0, 2000)}`;
       const { reply: revRaw } = await callWorkerLLM(rw, reviewModel, reviewPrompt, { idleTimeoutMs: 30000 });
       const match = revRaw.match(/\{[\s\S]*?\}/);
       if (!match) break;
@@ -508,7 +508,7 @@ async function reviewAndRefineQuality(prompt, draftReply, missionId = '', taskId
       finalScore = score;
       logEvent(missionId, taskId, 'info', `[QUALITY_GATE] Round ${round}: nota ${score}/10 (${String(parsed.feedback || '').slice(0, 120)})`);
       if (score >= 9) return { reply: current, score, refined: round > 1 };
-      const refinePrompt = `Melhore a resposta abaixo para atingir nota >= 9/10 com base nesta crÃ­tica:\nCrÃ­tica: ${parsed.feedback}\n\nSolicitaÃ§Ã£o original:\n${prompt.slice(0, 1200)}\n\nResposta anterior:\n${current.slice(0, 2000)}`;
+      const refinePrompt = `Melhore a resposta abaixo para atingir nota >= 9/10 com base nesta crítica:\nCrítica: ${parsed.feedback}\n\nSolicitação original:\n${prompt.slice(0, 1200)}\n\nResposta anterior:\n${current.slice(0, 2000)}`;
       const { reply: better } = await callWorkerLLM(rw, reviewModel, refinePrompt, { idleTimeoutMs: 45000 });
       if (better && better.trim().length > 20) current = better.trim();
     } catch {
@@ -519,7 +519,7 @@ async function reviewAndRefineQuality(prompt, draftReply, missionId = '', taskId
 }
 
 async function decomposeObjective(title, objective) {
-  const prompt = `VocÃª Ã© o planejador Jarvis. Decomponha o objetivo abaixo em 3 subtarefas objetivas em JSON vÃ¡lido (array de objetos com "title", "prompt", "capability" [general|code|reasoning], "depends_on_seq" [array de nÃºmeros]). Responda APENAS o JSON.\n\nTÃ­tulo: ${title}\nObjetivo: ${objective}`;
+  const prompt = `Você é o planejador Jarvis. Decomponha o objetivo abaixo em 3 subtarefas objetivas em JSON válido (array de objetos com "title", "prompt", "capability" [general|code|reasoning], "depends_on_seq" [array de números]). Responda APENAS o JSON.\n\nTítulo: ${title}\nObjetivo: ${objective}`;
   try {
     const res = await smartChat(prompt);
     const match = res.reply.match(/\[[\s\S]*\]/);
@@ -529,15 +529,15 @@ async function decomposeObjective(title, objective) {
     }
   } catch {}
   return [
-    { title: 'AnÃ¡lise e levantamento', prompt: `Analise o objetivo e levante os pontos principais: ${objective}`, capability: 'reasoning', depends_on_seq: [] },
-    { title: 'ExecuÃ§Ã£o tÃ©cnica', prompt: `Execute a entrega principal para: ${objective}`, capability: 'code', depends_on_seq: [] },
-    { title: 'SÃ­ntese final', prompt: `Consolide os resultados anteriores em um relatÃ³rio final claro para: ${objective}`, capability: 'general', depends_on_seq: [1, 2] }
+    { title: 'Análise e levantamento', prompt: `Analise o objetivo e levante os pontos principais: ${objective}`, capability: 'reasoning', depends_on_seq: [] },
+    { title: 'Execução técnica', prompt: `Execute a entrega principal para: ${objective}`, capability: 'code', depends_on_seq: [] },
+    { title: 'Síntese final', prompt: `Consolide os resultados anteriores em um relatório final claro para: ${objective}`, capability: 'general', depends_on_seq: [1, 2] }
   ];
 }
 
 async function provisionModel(provider, modelTag) {
   if (provider === 'ollama' || !['ollama-avell', 'ollama-2060'].includes(provider)) {
-    throw new Error('ProvisÃ£o permitida apenas em ollama-avell ou ollama-2060 (MINI-PC bloqueado).');
+    throw new Error('Provisão permitida apenas em ollama-avell ou ollama-2060 (MINI-PC bloqueado).');
   }
   const w = WORKERS.find(x => x.provider === provider);
   const res = await fetch(`${w.endpoint}/api/pull`, {
@@ -570,7 +570,7 @@ const server = http.createServer(async (req, res) => {
     const workers = db.prepare('SELECT * FROM jarvis_workers').all();
     return res.end(JSON.stringify({
       workers,
-      blocked: [{ worker_id: 'mini-pc-cpu', node: 'mini-pc', provider: 'ollama', state: 'SUSPENSO PELO PROPRIETÃRIO' }]
+      blocked: [{ worker_id: 'mini-pc-cpu', node: 'mini-pc', provider: 'ollama', state: 'SUSPENSO PELO PROPRIETÁRIO' }]
     }));
   }
   if (p === '/missions' && req.method === 'GET') {
@@ -591,7 +591,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/missions' && req.method === 'POST') {
     const body = await readBody(req).catch(() => ({}));
-    const title = String(body.title || 'MissÃ£o Jarvis').trim();
+    const title = String(body.title || 'Missão Jarvis').trim();
     const objective = String(body.objective || title).trim();
     const missionId = 'j-' + crypto.randomUUID().slice(0, 8);
     const now = new Date().toISOString();
@@ -615,7 +615,7 @@ const server = http.createServer(async (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
       `).run(tid, missionId, seq, String(t.title || `Tarefa ${seq}`), String(t.prompt || objective), JSON.stringify(deps), String(t.capability || 'general'), now);
     });
-    logEvent(missionId, '', 'info', `MissÃ£o criada com ${rawTasks.length} subtarefas.`);
+    logEvent(missionId, '', 'info', `Missão criada com ${rawTasks.length} subtarefas.`);
     writeMissionArtifacts(missionId);
     tick().catch(() => {});
     return res.end(JSON.stringify({ ok: true, mission_id: missionId, tasks_count: rawTasks.length }));
@@ -684,8 +684,27 @@ const server = http.createServer(async (req, res) => {
     const lastUserRaw = String(typeof lastUser?.content === 'string' ? lastUser.content : JSON.stringify(lastUser?.content || '')).trim();
 
     const HANDOFFS_DIR = 'C:\\ai-server\\logs\\handoffs';
+    const REGRAS_PATH = 'C:\\ai-server\\docs\\regras.md';
     if (!fs.existsSync(HANDOFFS_DIR)) fs.mkdirSync(HANDOFFS_DIR, { recursive: true });
     const tsTag = new Date().toISOString().replace(/[:.]/g, '-');
+
+    const appendLearningToRegras = (learningLine) => {
+      try {
+        const clean = String(learningLine || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+        if (!clean || !fs.existsSync(REGRAS_PATH)) return;
+        const current = fs.readFileSync(REGRAS_PATH, 'utf8');
+        if (current.includes(clean)) return;
+        const stamp = new Date().toISOString().slice(0, 10);
+        fs.appendFileSync(REGRAS_PATH, `- \`[${stamp}]\` ${clean}\n`, 'utf8');
+      } catch {}
+    };
+
+    const extractAndSaveDeepseekLearnings = (dsText) => {
+      const m = String(dsText || '').match(/##\s*Aprendizados para regras\.md[\s\S]*?(?=\n##\s|$)/i);
+      if (!m) return;
+      const lines = m[0].split(/\r?\n/).map(l => l.replace(/^\s*[-*]\s*/, '').trim()).filter(l => l && !l.startsWith('#'));
+      for (const l of lines.slice(0, 3)) appendLearningToRegras(l);
+    };
 
     // Strip OpenClaw runtime/metadata wrappers to extract the real human prompt
     const extractHumanObjective = (txt) => {
@@ -701,62 +720,66 @@ const server = http.createServer(async (req, res) => {
     const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title/i.test(lastUserRaw.slice(0, 500));
     let deepseekNotice = '';
 
-    // 1. New human request -> create timestamped handoff .md, send to DeepSeek, save timestamped response .md
+    // 1. New human request -> create timestamped handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 4) {
       const handoffPath = path.join(HANDOFFS_DIR, `${tsTag}-handoff.md`);
       const planPath = path.join(HANDOFFS_DIR, `${tsTag}-deepseek-plan.md`);
       const handoffMd = [
-        `# Handoff para DeepSeek â€” ${new Date().toISOString()}`,
+        `# Handoff para DeepSeek — ${new Date().toISOString()}`,
         '',
-        '## Objetivo Interpretado do UsuÃ¡rio',
+        '## Objetivo Interpretado do Usuário',
         cleanObjective,
         '',
-        '## Contexto do Ambiente (Mini-PC <HOSTNAME>)',
-        '- Workspace principal: `C:\\ai-server\\workspaces\\ia-first`',
-        '- Ferramentas disponÃ­veis: `pwsh.exe`, `python`, `node`, `playwright`, `C:\\Program Files\\GitHub CLI\\gh.exe`, `C:\\Program Files\\Git\\cmd\\git.exe`',
-        '- Regra rÃ­gida: NUNCA usar ou iniciar `127.0.0.1:11434` (Ollama local do Mini-PC suspenso).',
-        '- Regra de qualidade: validar cada etapa (`>= 9/10`), registrar logs `.md` com timestamp e publicar cÃ³digo + logs + documentaÃ§Ã£o atualizada no repositÃ³rio GitHub respectivo.',
-        '',
-        '## SolicitaÃ§Ã£o',
-        'Elabore os passos objetivos e os comandos PowerShell/scripts exatos para cumprir integralmente este objetivo.'
+        '## Instrução',
+        'Siga integralmente as regras, o ambiente, o formato de resposta e a rubrica Nota >= 9/10 descritos no arquivo `regras.md` anexado.'
       ].join('\n');
       fs.writeFileSync(handoffPath, handoffMd, 'utf8');
 
       try {
+        const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
+        if (fs.existsSync(REGRAS_PATH)) dsArgs.push('--file', REGRAS_PATH);
+        dsArgs.push('--file', handoffPath, 'Leia regras.md e o handoff .md anexados. Siga a rubrica >= 9/10 de regras.md e forneca os passos objetivos e comandos PowerShell.');
         const { stdout: dsOut } = await execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
-          ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--file', handoffPath, 'Leia o handoff .md anexado e forneca os passos objetivos e comandos PowerShell para cumprir o objetivo com nota >= 9/10.'],
-          { timeout: 90000, maxBuffer: 2 * 1024 * 1024 }
+          dsArgs,
+          { timeout: 110000, maxBuffer: 2 * 1024 * 1024 }
         );
         const dsPlan = String(dsOut || '').trim();
-        fs.writeFileSync(planPath, `# Resposta DeepSeek â€” ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n\n---\n\n${dsPlan}\n`, 'utf8');
+        fs.writeFileSync(planPath, `# Resposta DeepSeek — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n\n---\n\n${dsPlan}\n`, 'utf8');
+        extractAndSaveDeepseekLearnings(dsPlan);
         if (dsPlan) {
-          deepseekNotice = `[HANDOFF SALVO]: ${handoffPath}\n[PLANO DEEPSEEK SALVO]: ${planPath}\n\n${dsPlan.slice(0, 3500)}\n\nExecute os passos/PS, avalie se o objetivo foi 100% cumprido e, ao concluir, envie os arquivos .md de log (${HANDOFFS_DIR}) e a documentacao atualizada para o repositorio GitHub respectivo.`;
+          deepseekNotice = `[REGRAS]: ${REGRAS_PATH}\n[HANDOFF SALVO]: ${handoffPath}\n[PLANO DEEPSEEK SALVO]: ${planPath}\n\n${dsPlan.slice(0, 3500)}\n\nExecute os passos/PS, avalie se o objetivo foi 100% cumprido e, ao concluir, envie os arquivos .md de log (${HANDOFFS_DIR}) e a documentacao atualizada para o repositorio GitHub respectivo.`;
         }
       } catch (dsErr) {
         const reason = String(dsErr?.stderr || dsErr?.message || dsErr).replace(/\s+/g, ' ').trim().slice(0, 220);
-        fs.writeFileSync(planPath, `# Erro DeepSeek â€” ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n- **Erro:** ${reason}\n`, 'utf8');
+        fs.writeFileSync(planPath, `# Erro DeepSeek — ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n- **Erro:** ${reason}\n`, 'utf8');
         logEvent('', '', 'warn', `[DEEPSEEK_WEB_ERROR] ${reason}`);
-        deepseekNotice = `[AVISO OBRIGATÃ“RIO AO USUÃRIO]: A consulta automÃ¡tica ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. Reporte este erro ao usuÃ¡rio.`;
+        deepseekNotice = `[AVISO OBRIGATÓRIO AO USUÁRIO]: A consulta automática ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. Reporte este erro ao usuário.`;
       }
     }
 
-    // 2. Tool / PS result turn -> save timestamped exec log .md; if failed/incomplete, consult DeepSeek with the log .md for next steps
+    // 2. Tool / PS result turn -> save timestamped exec log .md; if failed/incomplete, consult DeepSeek with regras.md + exec-log.md for next steps
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'tool') {
       const execLogPath = path.join(HANDOFFS_DIR, `${tsTag}-exec-log.md`);
       const toolOut = String(typeof lastMsg.content === 'string' ? lastMsg.content : JSON.stringify(lastMsg.content || '')).slice(0, 4000);
-      fs.writeFileSync(execLogPath, `# Log de Execucao (PS/Tool) â€” ${new Date().toISOString()}\n\n\`\`\`text\n${toolOut}\n\`\`\`\n`, 'utf8');
+      fs.writeFileSync(execLogPath, `# Log de Execucao (PS/Tool) — ${new Date().toISOString()}\n\n\`\`\`text\n${toolOut}\n\`\`\`\n`, 'utf8');
 
       if (/error|denied|failed|exception|timeout|falhou/i.test(toolOut)) {
         try {
           const recPath = path.join(HANDOFFS_DIR, `${tsTag}-deepseek-recovery.md`);
+          const recArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
+          if (fs.existsSync(REGRAS_PATH)) recArgs.push('--file', REGRAS_PATH);
+          recArgs.push('--file', execLogPath, `Objetivo: ${cleanObjective.slice(0, 500)}. O passo anterior falhou conforme o log .md anexado. Siga regras.md e forneca os novos passos para corrigir e concluir.`);
           const { stdout: recOut } = await execFileAsync(
             'C:\\ai-server\\node24\\node.exe',
-            ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--file', execLogPath, `Objetivo: ${cleanObjective.slice(0, 500)}. O passo anterior falhou conforme o log .md anexado. Forneca os novos passos para corrigir e concluir.`],
-            { timeout: 65000, maxBuffer: 2 * 1024 * 1024 }
+            recArgs,
+            { timeout: 90000, maxBuffer: 2 * 1024 * 1024 }
           );
           const recPlan = String(recOut || '').trim();
-          fs.writeFileSync(recPath, `# Recuperacao DeepSeek â€” ${new Date().toISOString()}\n\n- **Exec Log:** \`${execLogPath}\`\n\n---\n\n${recPlan}\n`, 'utf8');
+          fs.writeFileSync(recPath, `# Recuperacao DeepSeek — ${new Date().toISOString()}\n\n- **Exec Log:** \`${execLogPath}\`\n\n---\n\n${recPlan}\n`, 'utf8');
+          extractAndSaveDeepseekLearnings(recPlan);
+          const firstErrLine = toolOut.split(/\r?\n/).find(l => /error|denied|failed|exception|timeout|falhou/i.test(l));
+          if (firstErrLine) appendLearningToRegras(`Evitar falha observada em execucao: ${firstErrLine.slice(0, 140)}`);
           if (recPlan) {
             deepseekNotice = `[EXEC LOG]: ${execLogPath}\n[NOVOS PASSOS DEEPSEEK]: ${recPath}\n\n${recPlan.slice(0, 2500)}`;
           }
@@ -775,9 +798,9 @@ const server = http.createServer(async (req, res) => {
       promptText = `${deepseekNotice}\n\n${promptText}`;
     }
     if (isLiveVoice) {
-      promptText = `Modo JARVIS-LIVE (conversa por voz em PT-BR, custo zero):\nResponda como um humano conversando: no mÃ¡ximo 1 a 3 frases curtas, naturais e diretas. NÃƒO leia cÃ³digo, listas longas, asteriscos, markdown, URLs ou caminhos de arquivo; se executar algo, apenas diga em voz natural o resultado essencial.\n\n${promptText}`;
+      promptText = `Modo JARVIS-LIVE (conversa por voz em PT-BR, custo zero):\nResponda como um humano conversando: no máximo 1 a 3 frases curtas, naturais e diretas. NÃO leia código, listas longas, asteriscos, markdown, URLs ou caminhos de arquivo; se executar algo, apenas diga em voz natural o resultado essencial.\n\n${promptText}`;
     } else {
-      promptText = `[QUALITY GATE >= 9/10]: Antes de executar qualquer comando ou enviar a resposta final, valide cada passo (incluindo busca/checagem web quando houver dÃºvidas tÃ©cnicas ou URLs) e garanta confianÃ§a >= 9/10.\n\n${promptText}`;
+      promptText = `[QUALITY GATE >= 9/10]: Antes de executar qualquer comando ou enviar a resposta final, valide cada passo (incluindo busca/checagem web quando houver dúvidas técnicas ou URLs) e garanta confiança >= 9/10.\n\n${promptText}`;
     }
     const stream = Boolean(body.stream);
     const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
@@ -787,7 +810,7 @@ const server = http.createServer(async (req, res) => {
     // When OpenClaw sends native tool definitions, enforce mandatory >= 9/10 gate and try FreeLM first; fail over to online GPU workers
     if (hasTools) {
       const startedTools = Date.now();
-      const gateMsg = { role: 'system', content: 'EXIGÃŠNCIA OBRIGATÃ“RIA DE AVANÃ‡O: antes de executar cada ferramenta/comando, valide fatos e sintaxe (use busca web se necessÃ¡rio) e garanta confianÃ§a >= 9/10.' };
+      const gateMsg = { role: 'system', content: 'EXIGÊNCIA OBRIGATÓRIA DE AVANÇO: antes de executar cada ferramenta/comando, valide fatos e sintaxe (use busca web se necessário) e garanta confiança >= 9/10.' };
       const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];
       const gatedBody = { ...body, messages: [...extraMsgs, ...msgs] };
       const pipeUpstream = async (upRes, nodeName, provName, modelName) => {
@@ -836,12 +859,12 @@ const server = http.createServer(async (req, res) => {
             signal: AbortSignal.timeout(120000)
           });
           if (gRes.ok) {
-            logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}) apÃ³s indisponibilidade da nuvem.`);
+            logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}) após indisponibilidade da nuvem.`);
             return await pipeUpstream(gRes, gw.node, gw.provider, gwModel);
           }
         } catch {}
       }
-      if (!res.headersSent) { res.writeHead(503); return res.end(JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponÃ­veis no momento' } })); }
+      if (!res.headersSent) { res.writeHead(503); return res.end(JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponíveis no momento' } })); }
       return res.end();
     }
 

@@ -1,4 +1,4 @@
-import { chromium } from 'playwright';
+﻿import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -68,6 +68,25 @@ async function inspectAndRecoverPage(page) {
   return 'none';
 }
 
+async function ensureDeepSeekToggles(page) {
+  const labels = [/Pensamento Profundo|DeepThink/i, /Pesquisa inteligente|Search/i];
+  for (const re of labels) {
+    try {
+      const btn = page.locator('.ds-toggle-button, [role="button"], button').filter({ hasText: re }).first();
+      if (await btn.isVisible({ timeout: 1500 }).catch(() => false)) {
+        const isSelected = await btn.evaluate(el => {
+          const cls = String(el.className || '');
+          return cls.includes('ds-toggle-button--selected') || cls.includes('selected') || el.getAttribute('aria-pressed') === 'true';
+        }).catch(() => false);
+        if (!isSelected) {
+          await btn.click({ timeout: 2000 }).catch(() => {});
+          await page.waitForTimeout(250);
+        }
+      }
+    } catch {}
+  }
+}
+
 async function attachMarkdownFiles(page, filePaths) {
   if (!filePaths.length) return '';
   const validFiles = filePaths.map(f => path.resolve(f)).filter(f => fs.existsSync(f));
@@ -76,7 +95,9 @@ async function attachMarkdownFiles(page, filePaths) {
   const fileInput = page.locator('input[type="file"]').first();
   if (await fileInput.count().catch(() => 0) > 0) {
     await fileInput.setInputFiles(validFiles);
-    await page.waitForTimeout(1200);
+    const firstName = path.basename(validFiles[0]);
+    await page.locator(`text=${firstName}`).first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(2000);
     return '';
   }
 
@@ -105,7 +126,7 @@ try {
     beforeCount = await page.locator(msgSelector).count();
   }
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
     const input = page.locator('textarea').first();
     try {
       await input.waitFor({ state: 'visible', timeout: 8000 });
@@ -115,7 +136,7 @@ try {
         console.error('NEEDS_LOGIN: Faça login manualmente em https://chat.deepseek.com na janela do Chromium.');
         process.exit(2);
       }
-      if (attempt < 3) {
+      if (attempt < 2) {
         await startNewChat(page);
         beforeCount = await page.locator(msgSelector).count();
         continue;
@@ -123,6 +144,7 @@ try {
       throw new Error('Campo de texto do DeepSeek não encontrado.');
     }
 
+    await ensureDeepSeekToggles(page);
     const inlineFallback = await attachMarkdownFiles(page, filesToAttach);
     const fullPrompt = inlineFallback ? `${prompt}${inlineFallback}` : prompt;
 
@@ -130,7 +152,7 @@ try {
     await input.fill(fullPrompt);
     await page.keyboard.press('Enter');
 
-    const deadline = Date.now() + 120000;
+    const deadline = Date.now() + 75000;
     let lastText = '';
     let stableMs = 0;
     let needRestart = false;
@@ -159,7 +181,7 @@ try {
         const txt = allTexts.slice(beforeCount).join('\n').trim();
         if (txt && txt === lastText) {
           stableMs += 700;
-          if (stableMs >= 2500) {
+          if (stableMs >= 4000) {
             console.log(txt);
             process.exit(0);
           }
@@ -170,7 +192,7 @@ try {
       }
     }
 
-    if (needRestart && attempt < 3) {
+    if ((needRestart || !lastText) && attempt < 2) {
       await startNewChat(page);
       beforeCount = await page.locator(msgSelector).count();
       continue;
@@ -184,3 +206,4 @@ try {
 } finally {
   await browser.close();
 }
+

@@ -1,0 +1,46 @@
+﻿# Regras Operacionais e Contexto do Ambiente — Jarvis / Mini-PC
+
+> Arquivo vivo enviado junto ao `handoff.md` para o DeepSeek Web em cada tarefa e auto-alimentado com aprendizados reais de execução.
+
+## 1. Onde e Como Está Executando
+- **Host:** `<HOSTNAME>` (Windows, usuário `<WINDOWS_USER>`, shell padrão PowerShell 7.7.1 `pwsh.exe`).
+- **Workspace principal:** `C:\ai-server\workspaces\ia-first`
+- **Pasta de logs/handoffs:** `C:\ai-server\logs\handoffs\`
+- **Fluxo de execução:**
+  1. O **Jarvis Orchestrator** (`127.0.0.1:7756`) recebe o pedido humano, remove metadados internos do OpenClaw e grava `<ts>-handoff.md`.
+  2. O **DeepSeek Web** (`chat.deepseek.com` via `deepseek-web.mjs`) recebe **`regras.md` + `<ts>-handoff.md`** anexados.
+  3. O **Executor Local** (OpenClaw + ferramentas PowerShell/arquivo/GitHub) executa os passos, salva a saída em `<ts>-exec-log.md` e, se houver falha, reenvia o log ao DeepSeek para gerar `<ts>-deepseek-recovery.md`.
+  4. Ao concluir, o Executor publica relatório, logs `.md` e documentação atualizada no repositório GitHub respectivo (criando o repo se não existir).
+
+## 2. Ferramentas Disponíveis no Ambiente
+- `pwsh.exe` (PowerShell 7.7.1)
+- `python` (Python 3)
+- `C:\ai-server\node24\node.exe` (Node.js 24)
+- `playwright`
+- `C:\Program Files\GitHub CLI\gh.exe` (`gh`, autenticado na conta `<GITHUB_USER>`)
+- `C:\Program Files\Git\cmd\git.exe` (`git`)
+
+## 3. Restrições Rígidas (Nunca Violar)
+- **Ollama local suspenso:** NUNCA iniciar, consultar ou testar `127.0.0.1:11434`.
+- **Segredos protegidos:** NUNCA ler, imprimir ou enviar para repositórios/chats o conteúdo de `C:\ai-server\secrets\.env` ou `~/.ssh/`.
+- **Timeouts:** nenhum comando individual deve ultrapassar 300s (preferir `<= 120s`).
+- **Encoding:** sempre gravar arquivos `.md`, `.html`, `.py`, `.json` em UTF-8 explícito no PowerShell (`-Encoding utf8`).
+
+## 4. Como Responder (Formato e Rubrica Nota >= 9/10)
+Para o Jarvis considerar sua resposta aprovada (**nota >= 9/10**), cumpra todos os critérios abaixo:
+1. **Zero chutes ou placeholders:** use apenas caminhos, comandos e binários reais listados na Seção 2.
+2. **Comandos exatos e idempotentes:** blocos `powershell` prontos para copiar e executar sem interação humana (sem prompts interativos, usando `-Force`, `-NonInteractive`, criação prévia de diretórios).
+3. **Verificação pós-execução obrigatória:** inclua ao final um comando de teste/checagem que comprove objetivamente que o resultado funciona.
+4. **Autoavaliação explícita:** informe `Nota de Confiança: X/10` justificando os critérios acima; só entregue quando `>= 9/10`.
+
+### Estrutura Esperada da Resposta
+- `## Plano Objetivo`
+- `## Comandos PowerShell`
+- `## Verificação`
+- `## Nota de Confiança` (`X/10` + justificativa)
+- `## Aprendizados para regras.md` *(opcional: se identificar uma nova regra útil do ambiente ou prevenção de erro, liste 1-2 bullets curtos para auto-alimentar este arquivo)*
+
+## 5. Aprendizados Auto-Alimentados
+- `[2026-12-25]` Prompts do OpenClaw chegam com blocos `OpenClaw runtime context` e `openclaw.inbound_meta.v2`; o Jarvis já extrai apenas o objetivo humano antes de gerar o `handoff.md`.
+- `[2026-12-25]` Em scripts Python/PowerShell no Windows, sempre forçar UTF-8 (`encoding='utf-8'` / `-Encoding utf8`) para evitar corrupção de acentos.
+
