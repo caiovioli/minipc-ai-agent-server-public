@@ -5,6 +5,7 @@
 ---
 
 ## [2026-12-25] — Expansão IA-FIRST & Auditoria Operacional
+- Atualizado OpenClaw para 2026.12.21 (65b513a), removida rota /top (7755), adicionados scripts de auto-atualização (OpenClaw-SelfUpdate.ps1), instalação remota de modelos (Remote-PullModel.ps1, bloqueando Mini-PC local), reconexão automática (Ensure-Reconnection.ps1, Start-AvellTunnel.ps1, MiniPC-AI-Watchdog) e skill skills/self-evolution/SKILL.md.
 - Configurado messages.queue.mode = "followup" no OpenClaw (enfileiramento sequencial automático de prompts após conclusão da resposta atual, mantendo llowCollaborativeSteering: true) e adicionada entrada powershell.exe (ny args) à allowlist de exec para comandos gh/git.
 - Criados os repositórios `caiovioli/minipc-ai-agent-server-private` e `caiovioli/minipc-ai-agent-server-public` com `IA_FIRST.md` e snapshots sanitizados (`config/openclaw.sanitized.json` / `config/openclaw.example.json`).
 - Adicionados endpoints OpenAI-compatible (`/v1/models`, `/v1/chat/completions`) ao `jarvis-orchestrator.mjs` (`7756`) e registrado `jarvis/auto` como modelo selecionável e padrão no OpenClaw (`openclaw.json`), preservando 100% dos recursos originais do OpenClaw na rota principal `/`.
@@ -22,5 +23,6 @@
 ## [2026-12-16] — Implantação Inicial e Homologação
 - Implantação base no `<HOSTNAME>`: OpenCode `v2.5.1` (`4096`), FreeLM `v0.7.2` (`4000`, `freelm-server.mjs`), OpenClaw `2026.12.13`, Tailscale Unattended e tarefas `MiniPC-AI-*`.
 - Adotado protocolo permanente `TERMINAL-60` (teto rígido de `300s`) e política `R$ 0` em `C:\ProgramData\opencode\opencode.json`.
+
 
 
