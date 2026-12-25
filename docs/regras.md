@@ -51,7 +51,10 @@ Para o Jarvis considerar sua resposta aprovada (**nota >= 9/10**), cumpra todos 
 ### Estrutura Esperada da Resposta (e da Entrega Final ao Usuário)
 Toda resposta final ao usuário deve conter, além da resposta principal:
 1. **`## 🗺️ Roteiro e Etapas Executadas`** com emojis de status colorido (`🟢` concluído, `🟡` parcial/em andamento, `🔵` informativo, `🔴` falha com contorno, `⚪` pendente), mostrando **qual IA/modelo processou e o tempo real** de cada etapa (Handoff/Skills -> DeepSeek Web -> Execução/Failover -> Auditoria -> GitHub).
-2. **`## 🚀 Roadmap Recursivo de Execução (Multi-Nível: Macro -> Sub-etapas -> Micro-passos)`** obrigatório para **tudo** o que for fazer: quebre cada macro-fase em sub-etapas e cada sub-etapa em micro-passos atômicos executáveis (`1 -> 1.1 -> 1.1.1`), cada um com emoji colorido (`🟢`/`🟡`/`🔵`/`🔴`/`⚪`), IA responsável e tempo gasto.
+2. **`## 🚀 Roadmap Recursivo de Execução (3 Trilhas Obrigatórias)`** contendo explicitamente **3 Roadmaps separados e detalhados** (cada item com emoji `🟢`/`🟡`/`🔵`/`🔴`/`⚪`, IA responsável e tempo):
+   - **`### 🧠 Roadmap do DeepSeek (Planejamento & Comandos)`** (Fase A Roadmap Mestre -> Fase B Passos 1..N -> Recuperação se houver).
+   - **`### 🤖 Roadmap do OpenClaw (Execução Local & GitHub)`** (Interpretação -> `write`/`edit`/`exec` -> Validação de sintaxe -> Checkpoint GitHub -> Publicação `--public` + `main` + Pages).
+   - **`### 🛡️ Roadmap da Auditoria (QA 10/10)`** (Checagem técnica HTML/CSS/JS/UTF-8 -> Envio do arquivo completo ao DeepSeek `Fase C` -> Correções cirúrgicas -> Re-auditoria até 10x, aceite `> 9/10`).
 3. **`## 📦 Arquivos Gerados e Downloads`** (todos os `.md` e arquivos do projeto com links clicáveis `/dl` e GitHub).
 - Na resposta técnica do DeepSeek: `## 🚀 Roadmap de Execução`, `## Plano Objetivo`, `## Comandos PowerShell`, `## Verificação`, `## Nota de Confiança` (`X/10`), `## Aprendizados para regras.md` *(opcional, 1-2 bullets curtos)*.
 
@@ -69,3 +72,4 @@ Toda resposta final ao usuário deve conter, além da resposta principal:
 - **Regra de auto-documentação:** sempre que um novo bloqueio surgir e for contornado durante a execução, registrar o par `BLOQUEIO -> CONTORNO` em `regras.md` / `*-exec-log.md`.
 - `[2026-12-25]` BLOQUEIO: Exec denied (SYSTEM_RUN_DENIED: approval cannot safely bind this command): $ErrorActionPreference = -> CONTORNO: 1 🟢 Garantir diretório smoke-test New-Item -ItemType Directory -Force -Path 'C:\ai-server\workspaces\ia-first
 - `[2026-12-25]` BLOQUEIO: Exec denied (SYSTEM_RUN_DENIED: approval cannot safely bind this command): cd C:\ai-server\workspace -> CONTORNO: The user wants me to continue the task. The previous step failed because the command cd C:\ai-server\workspace
+- `[2026-12-25]` BLOQUEIO: {"status":"error","tool":"read","error":"File not found: C:\\ai-server\\workspaces\\ia-first\\test.t -> CONTORNO: New-Item -ItemType Directory -Force -Path 'C:\ai-server\workspaces\ia-first\projects\escola-ingles-presencial'

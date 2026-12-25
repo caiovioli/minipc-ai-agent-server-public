@@ -831,7 +831,7 @@ const server = http.createServer(async (req, res) => {
         return null;
       }
     };
-    const resumedRoadmap = (lastMsg?.role === 'user' && isContinuePrompt(cleanObjective)) ? findLatestActiveRoadmap() : null;
+    const resumedRoadmap = isContinuePrompt(cleanObjective) ? findLatestActiveRoadmap() : null;
     const effectiveObjective = resumedRoadmap?.state?.objective ? String(resumedRoadmap.state.objective) : cleanObjective;
     let deepseekNotice = '';
     let realPipelineLines = [];
@@ -1114,7 +1114,7 @@ const server = http.createServer(async (req, res) => {
           if (fs.existsSync(REGRAS_PATH)) rmArgs.push('--file', REGRAS_PATH);
           rmArgs.push('--file', handoffPath);
           for (const pf of projectFiles) rmArgs.push('--file', pf);
-          rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap numerado calibrado pela complexidade (tarefa simples: 3 a 4 passos; media: 5 a 8 passos; complexa: 8 a 15 passos atomicos). NAO gere o codigo final agora — apenas o Roadmap numerado.');
+          rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap numerado calibrado pela complexidade (simples: 3-4 passos; media: 5-8 passos; complexa: 8-15 passos atomicos) dividido explicitamente em 3 trilhas: (1) Roadmap do DeepSeek (Planejamento passo a passo), (2) Roadmap do OpenClaw (Execucao local, sintaxe e GitHub) e (3) Roadmap da Auditoria (QA 10/10 ate > 9/10). NAO gere o codigo final agora — apenas o Roadmap.');
           const rmStarted = Date.now();
           const { stdout: rmOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }));
           rmSec = ((Date.now() - rmStarted) / 1000).toFixed(1);
@@ -1140,7 +1140,7 @@ const server = http.createServer(async (req, res) => {
           if (fs.existsSync(roadmapMdPath)) dsArgs.push('--file', roadmapMdPath);
           for (const pf of projectFiles.slice(0, 2)) dsArgs.push('--file', pf);
         }
-        dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}". Seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, sem textao nem varios blocos pequenos): forneca apenas a acao exata para tool write/edit ou 1 comando simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
+        dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}". Seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, sem textao nem varios blocos pequenos): forneca apenas a acao exata para tool write/edit ou 1 comando simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
         const dsStarted = Date.now();
         const { stdout: dsOut } = await enqueueDeepSeek(() => execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
@@ -1210,7 +1210,7 @@ const server = http.createServer(async (req, res) => {
           const recPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-recovery.md`);
           const recArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
           if (fs.existsSync(REGRAS_PATH)) recArgs.push('--file', REGRAS_PATH);
-          recArgs.push('--file', execLogPath, `Objetivo: ${cleanObjective.slice(0, 500)}. O passo anterior falhou conforme o log .md anexado. Siga regras.md e forneca os novos passos para corrigir e concluir.`);
+          recArgs.push('--file', execLogPath, `Objetivo: ${effectiveObjective.slice(0, 500)}. O passo anterior falhou conforme o log .md anexado. Siga regras.md e forneca os novos passos para corrigir e concluir.`);
           const { stdout: recOut } = await execFileAsync(
             'C:\\ai-server\\node24\\node.exe',
             recArgs,
@@ -1295,7 +1295,7 @@ const server = http.createServer(async (req, res) => {
               } catch {}
               const attachedEdited = [...editedFiles].slice(0, 2);
               for (const ef of attachedEdited) stepArgs.push('--file', ef);
-              stepArgs.push(`Passo ${st.currentStep}/${st.totalSteps} concluido (checkpoint salvo no GitHub). Anexados: log PS/tool (${path.basename(execLogPath)}) e arquivos atuais (${attachedEdited.map(x => path.basename(x)).join(', ') || 'nenhum'}). Para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}", seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, apenas 1-2 acoes write/edit ou comando simples de 1 linha sem $VAR/if/loops/heredoc).`);
+              stepArgs.push(`Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Passo ${st.currentStep}/${st.totalSteps} concluido (checkpoint salvo no GitHub). Anexados: log PS/tool (${path.basename(execLogPath)}) e arquivos atuais (${attachedEdited.map(x => path.basename(x)).join(', ') || 'nenhum'}). Para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}", seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, apenas 1-2 acoes write/edit ou comando simples de 1 linha sem $VAR/if/loops/heredoc).`);
               const tSt0 = Date.now();
               const { stdout: stOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }));
               const stSec = ((Date.now() - tSt0) / 1000).toFixed(1);
@@ -1404,7 +1404,7 @@ const server = http.createServer(async (req, res) => {
             `- 🟢 **Etapa 3 — Execução / Resposta Final** | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**`
           ].join('\n');
           const dls = realDownloadLinks.length ? `\n\n## 📦 Arquivos Gerados e Downloads\n- ${realDownloadLinks.join('\n- ')}` : '';
-          return `\n\n---\n\n## 🗺️ Roteiro e Etapas Executadas\n${steps}\n\n## 🚀 Roadmap de Execução (Multi-Nível)\n- 🟢 **1. Planejamento & Contexto**\n  - 🟢 **1.1** Interpretação do prompt + histórico + skills | IA: \`jarvis/auto\`\n    - 🟢 **1.1.1** Geração de handoff/roadmap e despacho | IA: \`${provName}/${modelName}\`\n- 🟢 **2. Execução & Desenvolvimento**\n  - 🟢 **2.1** Processamento e execução de ferramentas | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**\n    - 🟢 **2.1.1** Aplicação cirúrgica e verificação | IA: \`${provName}/${modelName}\`\n- 🔵 **3. Validação & Entrega**\n  - 🔵 **3.1** Checagem final e exibição de links | IA: \`jarvis/auto\`${dls}\n`;
+          return `\n\n---\n\n## 🗺️ Roteiro e Etapas Executadas\n${steps}\n\n## 🚀 Roadmap Recursivo de Execução (3 Trilhas)\n### 🧠 Roadmap do DeepSeek (Planejamento & Comandos)\n- 🟢 **1.1** Análise do handoff + regras.md + geração do Roadmap | IA: \`DeepSeek Web (R1+Search)\`\n- 🟢 **1.2** Entrega passo a passo das ações objetivas | IA: \`DeepSeek Web (R1+Search)\`\n\n### 🤖 Roadmap do OpenClaw (Execução Local & GitHub)\n- 🟢 **2.1** Interpretação e despacho multi-agente | IA: \`jarvis/auto\`\n- 🟢 **2.2** Execução de ferramentas e arquivos | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**\n- 🔵 **2.3** Checkpoint e publicação pública no GitHub | IA: \`${provName}/${modelName}\`\n\n### 🛡️ Roadmap da Auditoria (QA 10/10)\n- 🔵 **3.1** Validação de sintaxe, links e UTF-8 | IA: \`${provName}/${modelName}\`\n- 🔵 **3.2** Auditoria do arquivo completo no DeepSeek (até 10x, aceite > 9/10) | IA: \`DeepSeek Web (R1+Search)\`${dls}\n`;
         };
         while (true) {
           const { value, done } = await reader.read();
@@ -1481,7 +1481,7 @@ const server = http.createServer(async (req, res) => {
                         const revPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-review.md`);
                         const revArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
                         if (fs.existsSync(REGRAS_PATH)) revArgs.push('--file', REGRAS_PATH);
-                        revArgs.push('--file', auditTargets[0], `Audite o arquivo completo anexado contra o objetivo '${cleanObjective.slice(0, 160)}' e regras.md buscando nota 10/10. Aponte qualquer bug/melhoria e informe explicitamente a nota de 0 a 10.`);
+                        revArgs.push('--file', auditTargets[0], `Audite o arquivo completo anexado contra o objetivo '${effectiveObjective.slice(0, 160)}' e regras.md buscando nota 10/10. Aponte qualquer bug/melhoria e informe explicitamente a nota de 0 a 10.`);
                         const tRev0 = Date.now();
                         const { stdout: revOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', revArgs, { timeout: 150000, maxBuffer: 2 * 1024 * 1024 }));
                         const revSec = ((Date.now() - tRev0) / 1000).toFixed(1);
@@ -1544,7 +1544,7 @@ const server = http.createServer(async (req, res) => {
             const rfRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-              body: JSON.stringify({ ...body, model: 'tools', messages: retryMsgs }),
+              body: JSON.stringify({ ...body, model: 'tools', tool_choice: 'required', messages: retryMsgs }),
               signal: AbortSignal.timeout(45000)
             });
             if (rfRes.ok) { await pipeUpstream(rfRes, 'nuvem', 'freelm', 'tools', null); return true; }
