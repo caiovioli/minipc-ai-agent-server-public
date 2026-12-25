@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Starts Chromium with CDP (127.0.0.1:9222) and persistent profile for DeepSeek Web (https://chat.deepseek.com).
 #>

@@ -1,4 +1,4 @@
-﻿import { chromium } from 'playwright';
+import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -312,4 +312,3 @@ try {
 } finally {
   await browser.close();
 }
-

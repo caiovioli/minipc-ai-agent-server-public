@@ -1,4 +1,4 @@
-﻿import http from 'node:http';
+import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -12,7 +12,7 @@ const HOST = '127.0.0.1';
 const PORT = 7756;
 const JARVIS_DB = 'C:\\ai-server\\state\\jarvis.sqlite';
 const TELEMETRY_DB = 'C:\\ai-server\\state\\telemetry.sqlite';
-const OPENCLAW_CFG = 'C:\\Users\\<WINDOWS_USER>\\.openclaw\\openclaw.json';
+const OPENCLAW_CFG = 'C:\\Users\\Violi ctg 1\\.openclaw\\openclaw.json';
 const ENV_FILE = 'C:\\ai-server\\secrets\\.env';
 const REPO_DIR = 'C:\\ai-server\\workspaces\\minipc-ai-server';
 const MISSIONS_DIR = path.join(REPO_DIR, 'jarvis', 'missions');
@@ -50,7 +50,7 @@ function makeDownloadUrl(absPath) {
       if (resolved.toLowerCase().startsWith(r.dir.toLowerCase() + '\\')) {
         const rel = resolved.slice(r.dir.length + 1).replace(/\\/g, '/');
         const sig = crypto.createHmac('sha256', GATEWAY_PW || 'jarvis').update(`${r.key}:${rel}`).digest('hex').slice(0, 24);
-        return `https://<TAILSCALE_HOST>.ts.net/dl?root=${r.key}&f=${encodeURIComponent(rel)}&sig=${sig}`;
+        return `https://mini-pc.taild8759d.ts.net/dl?root=${r.key}&f=${encodeURIComponent(rel)}&sig=${sig}`;
       }
     }
   } catch {}
@@ -811,6 +811,28 @@ const server = http.createServer(async (req, res) => {
 
     const cleanObjective = extractHumanObjective(lastUserRaw);
     const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime/i.test(lastUserRaw.slice(0, 500));
+    const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
+    const findLatestActiveRoadmap = () => {
+      const plansDir = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans';
+      if (!fs.existsSync(plansDir)) return null;
+      try {
+        const files = fs.readdirSync(plansDir)
+          .filter(f => f.endsWith('-roadmap.json') && !/^continue/i.test(f))
+          .map(f => {
+            const p = path.join(plansDir, f);
+            const st = JSON.parse(fs.readFileSync(p, 'utf8'));
+            return { file: p, mtime: fs.statSync(p).mtimeMs, state: st, slug: st?.convSlug || f.replace(/-roadmap\.json$/, '') };
+          })
+          .filter(x => x.slug && !/^continue\b/i.test(x.slug))
+          .sort((a, b) => b.mtime - a.mtime);
+        const incomplete = files.find(x => !x.state?.auditDone || (Number(x.state?.currentStep || 1) < Number(x.state?.totalSteps || 1)));
+        return incomplete || files[0] || null;
+      } catch {
+        return null;
+      }
+    };
+    const resumedRoadmap = (lastMsg?.role === 'user' && isContinuePrompt(cleanObjective)) ? findLatestActiveRoadmap() : null;
+    const effectiveObjective = resumedRoadmap?.state?.objective ? String(resumedRoadmap.state.objective) : cleanObjective;
     let deepseekNotice = '';
     let realPipelineLines = [];
     let realDownloadLinks = [];
@@ -835,7 +857,8 @@ const server = http.createServer(async (req, res) => {
       if (slug) lastActiveConvSlug = slug;
       return slug || lastActiveConvSlug || 'conversa-jarvis';
     };
-    let convSlug = extractConversationSlug(body, lastUserRaw, cleanObjective, lastMsg?.role === 'tool');
+    let convSlug = resumedRoadmap?.slug || extractConversationSlug(body, lastUserRaw, effectiveObjective, lastMsg?.role === 'tool');
+    if (resumedRoadmap?.slug) lastActiveConvSlug = resumedRoadmap.slug;
 
     const buildConversationTranscript = (allMsgs) => {
       const lines = [];
@@ -989,14 +1012,16 @@ const server = http.createServer(async (req, res) => {
 
     // 1. New human request -> synthesize full conversation handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2) {
-      emitProgress(`🟡 **Etapa 1** — Interpretando contexto, skills e gerando handoff...\n`);
+      emitProgress(`🟡 **Etapa 1** — ${resumedRoadmap ? `Retomando tarefa ativa (\`${resumedRoadmap.slug}\`)...` : 'Interpretando contexto, skills e gerando handoff...'}\n`);
       const transcript = buildConversationTranscript(msgs);
-      const skillsCtx = getRelevantSkillsContext(cleanObjective);
-      const synthRes = await synthesizeSmartHandoff(cleanObjective, transcript, skillsCtx);
+      const skillsCtx = getRelevantSkillsContext(effectiveObjective);
+      const synthRes = resumedRoadmap
+        ? { text: `### Objetivo Real Consolidado\n${effectiveObjective}\n\n### Ponto Atual / Pendências\nRetomando automaticamente a partir do Passo ${resumedRoadmap.state?.currentStep || 1}/${resumedRoadmap.state?.totalSteps || 1}.`, modelUsed: 'roadmap-resume', durationSec: '0.1' }
+        : await synthesizeSmartHandoff(effectiveObjective, transcript, skillsCtx);
       const smartSummary = synthRes?.text || '';
       emitProgress(`🟢 **Etapa 1 concluída** (${synthRes?.modelUsed || 'local'}, ${synthRes?.durationSec || '0.1'}s)\n`);
-      const consolidatedTitle = (smartSummary.match(/###\s*Objetivo Real Consolidado\s*\n+([^\n]+)/i)?.[1] || cleanObjective).replace(/^[-*]\s*/, '');
-      convSlug = extractConversationSlug(body, lastUserRaw, consolidatedTitle);
+      const consolidatedTitle = (smartSummary.match(/###\s*Objetivo Real Consolidado\s*\n+([^\n]+)/i)?.[1] || effectiveObjective).replace(/^[-*]\s*/, '');
+      convSlug = resumedRoadmap?.slug || extractConversationSlug(body, lastUserRaw, consolidatedTitle);
 
       const handoffPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-handoff.md`);
       const planPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-plan.md`);
@@ -1025,14 +1050,19 @@ const server = http.createServer(async (req, res) => {
         } catch {}
         return picked;
       };
-      const projectFiles = findProjectFilesFromContext(`${cleanObjective}\n${transcript}`);
+      const projectFiles = findProjectFilesFromContext(`${effectiveObjective}\n${transcript}`);
+      if (Array.isArray(resumedRoadmap?.state?.projectFiles)) {
+        for (const rf of resumedRoadmap.state.projectFiles) {
+          if (rf && fs.existsSync(rf) && !projectFiles.includes(rf)) projectFiles.push(rf);
+        }
+      }
       const dlDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-downloads', `${tsTag}-${convSlug}`);
 
       const handoffMd = [
         `# Handoff Contextualizado para DeepSeek (${convSlug}) — ${new Date().toISOString()}`,
         '',
-        '## Última Mensagem do Usuário',
-        cleanObjective,
+        '## Objetivo Real / Última Mensagem do Usuário',
+        effectiveObjective !== cleanObjective ? `${effectiveObjective}\n\n(Solicitação de retomada do usuário: "${cleanObjective}")` : cleanObjective,
         '',
         ...(smartSummary ? ['## Síntese Contextual (Gerada a partir do Histórico + Skills)', smartSummary, ''] : []),
         ...(skillsCtx ? ['## Skills Ativas no OpenClaw (Superpowers & Ponytails)', skillsCtx, ''] : []),
@@ -1062,32 +1092,55 @@ const server = http.createServer(async (req, res) => {
       };
 
       try {
-        // Fase A: 1a chamada ao DeepSeek -> SOMENTE Roadmap ultra detalhado e robusto
-        emitProgress(`🟡 **Fase A** — Consultando **DeepSeek Web** para elaborar o Roadmap...\n`);
-        const rmArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
-        if (fs.existsSync(REGRAS_PATH)) rmArgs.push('--file', REGRAS_PATH);
-        rmArgs.push('--file', handoffPath);
-        for (const pf of projectFiles) rmArgs.push('--file', pf);
-        rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap numerado calibrado pela complexidade (tarefa simples: 3 a 4 passos; media: 5 a 8 passos; complexa: 8 a 15 passos atomicos). NAO gere o codigo final agora — apenas o Roadmap numerado.');
-        const rmStarted = Date.now();
-        const { stdout: rmOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }));
-        const rmSec = ((Date.now() - rmStarted) / 1000).toFixed(1);
-        const rmText = String(rmOut || '').trim();
-        fs.writeFileSync(roadmapMdPath, `# Roadmap Detalhado (${convSlug}) — ${new Date().toISOString()}\n\n${rmText}\n`, 'utf8');
-        const rmSteps = parseRoadmapSteps(rmText);
-        const totalSteps = rmSteps.length || 1;
-        const step1Desc = rmSteps[0] || cleanObjective;
-        emitProgress(`🟢 **Roadmap criado** (${totalSteps} passos, ${rmSec}s)\n${renderLiveRoadmap(rmSteps.length ? rmSteps : [step1Desc], 0, 1, 'Iniciando Passo 1')}`);
-        try {
-          fs.writeFileSync(roadmapStatePath, JSON.stringify({
-            convSlug, objective: cleanObjective, steps: rmSteps.length ? rmSteps : [cleanObjective],
-            currentStep: 1, totalSteps, auditDone: false, roadmapMdPath, projectFiles, updatedAt: new Date().toISOString()
-          }, null, 2), 'utf8');
-        } catch {}
+        let rmSec = '0.0';
+        let rmSteps = [];
+        let totalSteps = 1;
+        let activeStep = 1;
+        let stepDesc = effectiveObjective;
 
-        // Fase B (Passo 1/N): continua no mesmo chat DeepSeek pedindo somente os comandos/edicoes do Passo 1
+        if (resumedRoadmap?.state && !resumedRoadmap.state.auditDone && Array.isArray(resumedRoadmap.state.steps) && resumedRoadmap.state.steps.length > 0) {
+          rmSteps = resumedRoadmap.state.steps;
+          totalSteps = Number(resumedRoadmap.state.totalSteps || rmSteps.length || 1);
+          activeStep = Math.min(totalSteps, Math.max(1, Number(resumedRoadmap.state.currentStep || 1)));
+          stepDesc = rmSteps[activeStep - 1] || effectiveObjective;
+          if (resumedRoadmap.state.roadmapMdPath && fs.existsSync(resumedRoadmap.state.roadmapMdPath)) {
+            try { fs.copyFileSync(resumedRoadmap.state.roadmapMdPath, roadmapMdPath); } catch {}
+          }
+          emitProgress(`🟢 **Roadmap retomado** (Passo ${activeStep}/${totalSteps})\n${renderLiveRoadmap(rmSteps, activeStep - 1, activeStep, `Retomando Passo ${activeStep}`)}`);
+        } else {
+          // Fase A: 1a chamada ao DeepSeek -> SOMENTE Roadmap ultra detalhado e robusto
+          emitProgress(`🟡 **Fase A** — Consultando **DeepSeek Web** para elaborar o Roadmap...\n`);
+          const rmArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
+          if (fs.existsSync(REGRAS_PATH)) rmArgs.push('--file', REGRAS_PATH);
+          rmArgs.push('--file', handoffPath);
+          for (const pf of projectFiles) rmArgs.push('--file', pf);
+          rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap numerado calibrado pela complexidade (tarefa simples: 3 a 4 passos; media: 5 a 8 passos; complexa: 8 a 15 passos atomicos). NAO gere o codigo final agora — apenas o Roadmap numerado.');
+          const rmStarted = Date.now();
+          const { stdout: rmOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }));
+          rmSec = ((Date.now() - rmStarted) / 1000).toFixed(1);
+          const rmText = String(rmOut || '').trim();
+          fs.writeFileSync(roadmapMdPath, `# Roadmap Detalhado (${convSlug}) — ${new Date().toISOString()}\n\n${rmText}\n`, 'utf8');
+          rmSteps = parseRoadmapSteps(rmText);
+          totalSteps = rmSteps.length || 1;
+          stepDesc = rmSteps[0] || effectiveObjective;
+          emitProgress(`🟢 **Roadmap criado** (${totalSteps} passos, ${rmSec}s)\n${renderLiveRoadmap(rmSteps.length ? rmSteps : [stepDesc], 0, 1, 'Iniciando Passo 1')}`);
+          try {
+            fs.writeFileSync(roadmapStatePath, JSON.stringify({
+              convSlug, objective: effectiveObjective, steps: rmSteps.length ? rmSteps : [effectiveObjective],
+              currentStep: 1, totalSteps, auditDone: false, roadmapMdPath, projectFiles, updatedAt: new Date().toISOString()
+            }, null, 2), 'utf8');
+          } catch {}
+        }
+
+        // Fase B (Passo activeStep/N): continua no chat DeepSeek pedindo somente os comandos/edicoes do passo atual
         const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--download-dir', dlDir];
-        dsArgs.push(`Agora execute o PASSO 1/${totalSteps} do Roadmap acima: "${step1Desc}". Seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, sem textao nem varios blocos pequenos): forneca apenas a acao exata para tool write/edit ou 1 comando simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
+        if (resumedRoadmap) {
+          if (fs.existsSync(REGRAS_PATH)) dsArgs.push('--file', REGRAS_PATH);
+          dsArgs.push('--file', handoffPath);
+          if (fs.existsSync(roadmapMdPath)) dsArgs.push('--file', roadmapMdPath);
+          for (const pf of projectFiles.slice(0, 2)) dsArgs.push('--file', pf);
+        }
+        dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}". Seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, sem textao nem varios blocos pequenos): forneca apenas a acao exata para tool write/edit ou 1 comando simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
         const dsStarted = Date.now();
         const { stdout: dsOut } = await enqueueDeepSeek(() => execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
@@ -1095,7 +1148,7 @@ const server = http.createServer(async (req, res) => {
           { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }
         ));
         const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
-        emitProgress(`🟢 **Passo 1/${totalSteps} recebido do DeepSeek** (${dsSec}s) | 🟡 Iniciando execução...\n`);
+        emitProgress(`🟢 **Passo ${activeStep}/${totalSteps} recebido do DeepSeek** (${dsSec}s) | 🟡 Iniciando execução...\n`);
         const dsPlan = String(dsOut || '').trim();
         const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
         const planDoc = `# Resposta DeepSeek Passo 1/${totalSteps} (${convSlug}) — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n- **Roadmap:** \`${roadmapMdPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
@@ -1176,7 +1229,7 @@ const server = http.createServer(async (req, res) => {
           }
         } catch (recErr) {
           logEvent('', '', 'warn', `[DEEPSEEK_RECOVERY_ERROR] ${String(recErr?.message || recErr).slice(0, 180)}`);
-          deepseekNotice = `[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem (ex: python/pwsh dentro de ia-first) e avance para a proxima etapa do roadmap.`;
+          deepseekNotice = `[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). ${/cannot safely bind|cd\s+.*&&/i.test(toolOut) ? 'CONTORNO IMEDIATO: NUNCA use cd nem && ou ; no exec. Use "git -C <caminho> <comando>" diretamente em 1 linha, ou write/edit para arquivos. ' : ''}NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem (ex: python/pwsh dentro de ia-first) e avance para a proxima etapa do roadmap.`;
         }
       } else {
         // Sucesso na execucao de ferramenta -> se houver proximo passo no Roadmap do DeepSeek, consulta o DeepSeek para o Passo K+1/N
@@ -1295,7 +1348,29 @@ const server = http.createServer(async (req, res) => {
       };
       const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];
       const gatedBody = { ...body, messages: [...extraMsgs, ...msgs] };
-      const pipeUpstream = async (upRes, nodeName, provName, modelName) => {
+      const tryParseTextToolCall = (rawTxt, toolsList) => {
+        const allowed = new Set((toolsList || []).map(t => t?.function?.name).filter(Boolean));
+        if (!allowed.size) return null;
+        let s = String(rawTxt || '').trim();
+        const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+        if (fence) s = fence[1].trim();
+        if (!s.startsWith('{')) {
+          const idx = s.indexOf('{');
+          const last = s.lastIndexOf('}');
+          if (idx >= 0 && last > idx) s = s.slice(idx, last + 1);
+        }
+        try {
+          const obj = JSON.parse(s);
+          const fnName = obj?.name || obj?.tool || obj?.function?.name;
+          if (!fnName || !allowed.has(fnName)) return null;
+          const args = obj?.arguments ?? obj?.args ?? obj?.parameters ?? obj?.function?.arguments ?? {};
+          return { name: fnName, arguments: typeof args === 'string' ? args : JSON.stringify(args) };
+        } catch {
+          return null;
+        }
+      };
+
+      const pipeUpstream = async (upRes, nodeName, provName, modelName, retryFn = null) => {
         stopKeepalive();
         if (!res.headersSent) {
           res.writeHead(upRes.status, {
@@ -1313,6 +1388,15 @@ const server = http.createServer(async (req, res) => {
         let sawToolCalls = false;
         let textAcc = '';
         let injected = false;
+        let flushedText = false;
+        const pendingBuffer = [];
+        const flushPending = () => {
+          if (pendingBuffer.length) {
+            for (const c of pendingBuffer) res.write(c);
+            pendingBuffer.length = 0;
+          }
+          flushedText = true;
+        };
         const buildMandatoryRoadmapBlock = () => {
           const execSec = ((Date.now() - startedTools) / 1000).toFixed(1);
           const steps = [
@@ -1327,7 +1411,10 @@ const server = http.createServer(async (req, res) => {
           if (done) break;
           const chunkStr = decoder.decode(value, { stream: true });
           if (stream && chunkStr.includes('data:')) {
-            if (chunkStr.includes('"tool_calls"')) sawToolCalls = true;
+            if (chunkStr.includes('"tool_calls"')) {
+              sawToolCalls = true;
+              flushPending();
+            }
             for (const line of chunkStr.split('\n')) {
               if (line.startsWith('data:') && !line.includes('[DONE]')) {
                 try {
@@ -1339,6 +1426,37 @@ const server = http.createServer(async (req, res) => {
             }
             if (!injected && chunkStr.includes('data: [DONE]')) {
               injected = true;
+              if (sawTextContent && !sawToolCalls) {
+                const parsedTc = tryParseTextToolCall(textAcc, body.tools);
+                if (parsedTc) {
+                  const tcId = `call_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+                  const tcChunk = `data: ${JSON.stringify({
+                    id: compId, object: 'chat.completion.chunk', created, model: outModelId,
+                    choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: tcId, type: 'function', function: parsedTc }] }, finish_reason: null }]
+                  })}\n\n`;
+                  const stopChunk = `data: ${JSON.stringify({
+                    id: compId, object: 'chat.completion.chunk', created, model: outModelId,
+                    choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }]
+                  })}\n\n`;
+                  res.write(tcChunk + stopChunk + 'data: [DONE]\n\n');
+                  logEvent('', '', 'info', `Auto-convertido json_tool_call em texto (${parsedTc.name}) para tool_calls nativo (${provName}/${modelName}).`);
+                  recordTelemetry(nodeName, provName, modelName, 0, 0, null, Date.now() - startedTools, 'ok');
+                  return res.end();
+                }
+                if (retryFn) {
+                  try {
+                    const rmCheckFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
+                    const rmSt = fs.existsSync(rmCheckFile) ? JSON.parse(fs.readFileSync(rmCheckFile, 'utf8')) : null;
+                    const looksLikePromisedAction = /(?:vou\s+(?:tentar|executar|rodar|fazer|continuar|aplicar|corrigir)|agora\s+vou|i will|let me)\b/i.test(textAcc);
+                    if ((rmSt && !rmSt.auditDone && Number(rmSt.currentStep || 1) <= Number(rmSt.totalSteps || 1)) || (lastMsg?.role === 'tool' && looksLikePromisedAction)) {
+                      const effSt = rmSt || { currentStep: 1, totalSteps: 1, convSlug };
+                      logEvent('', '', 'warn', `Auto-continuacao: ${provName}/${modelName} respondeu texto sem tool_calls no Passo ${effSt.currentStep}/${effSt.totalSteps}; reenviando.`);
+                      const okRetry = await retryFn(effSt);
+                      if (okRetry) return;
+                    }
+                  } catch {}
+                }
+              }
               const hasRoadmap = /Roadmap de Execu/i.test(textAcc);
               if (sawTextContent && !sawToolCalls) {
                 // Fase C: Auditoria Final Automatica no DeepSeek antes de liberar a resposta final
@@ -1389,6 +1507,7 @@ const server = http.createServer(async (req, res) => {
                 if (!hasRoadmap || auditLine) {
                   const block = hasRoadmap ? (auditLine ? `\n\n${auditLine}\n` : '') : `${buildMandatoryRoadmapBlock()}${auditLine ? `\n${auditLine}\n` : ''}`;
                   if (block) {
+                    flushPending();
                     const extraChunk = `data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: block }, finish_reason: null }] })}\n\n`;
                     const idx = chunkStr.indexOf('data: [DONE]');
                     res.write(chunkStr.slice(0, idx) + extraChunk + chunkStr.slice(idx));
@@ -1398,10 +1517,53 @@ const server = http.createServer(async (req, res) => {
               }
             }
           }
-          res.write(Buffer.from(value));
+          if (stream && !flushedText && !sawToolCalls) {
+            if (textAcc.trim().length >= 16 && !/^\s*(?:\{|```)/.test(textAcc)) {
+              flushPending();
+              res.write(Buffer.from(value));
+            } else {
+              pendingBuffer.push(Buffer.from(value));
+            }
+          } else {
+            res.write(Buffer.from(value));
+          }
         }
+        flushPending();
         recordTelemetry(nodeName, provName, modelName, 0, 0, null, Date.now() - startedTools, upRes.ok ? 'ok' : `http_${upRes.status}`);
         return res.end();
+      };
+
+      const makeAutoContinueRetry = (baseMsgs, skipModel = '') => async (rmSt) => {
+        const nudge = {
+          role: 'system',
+          content: `CONTINUACAO AUTOMATICA OBRIGATORIA (NAO PARE NEM RESPONDA SO TEXTO): Voce esta no Passo ${rmSt.currentStep}/${rmSt.totalSteps} (${rmSt.convSlug}). Emita AGORA uma chamada de ferramenta nativa (write, edit ou exec) para executar este passo e avancar ate a auditoria final.`
+        };
+        const retryMsgs = [...baseMsgs.slice(-6), nudge];
+        try {
+          if (skipModel !== 'tools') {
+            const rfRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+              body: JSON.stringify({ ...body, model: 'tools', messages: retryMsgs }),
+              signal: AbortSignal.timeout(45000)
+            });
+            if (rfRes.ok) { await pipeUpstream(rfRes, 'nuvem', 'freelm', 'tools', null); return true; }
+          }
+        } catch {}
+        for (const gw of db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider IN ('ollama-2060','ollama-avell') ORDER BY CASE WHEN provider='ollama-2060' THEN 0 ELSE 1 END").all()) {
+          const cand = gw.provider === 'ollama-2060' ? 'nemotron-3-nano:4b' : 'qwen2.5:1.5b';
+          if (cand === skipModel) continue;
+          try {
+            const rgRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ...body, model: cand, messages: retryMsgs, keep_alive: 0 }),
+              signal: AbortSignal.timeout(120000)
+            });
+            if (rgRes.ok) { await pipeUpstream(rgRes, gw.node, gw.provider, cand, null); return true; }
+          } catch {}
+        }
+        return false;
       };
 
       try {
@@ -1412,7 +1574,7 @@ const server = http.createServer(async (req, res) => {
           signal: AbortSignal.timeout(45000)
         });
         if (fRes.ok) {
-          return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools');
+          return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(gatedBody.messages, 'tools'));
         }
       } catch {}
 
@@ -1497,7 +1659,7 @@ const server = http.createServer(async (req, res) => {
               });
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls sequencial para ${gw.worker_id} (${gw.provider}/${gwModel}, papel=${avellRole}, keep_alive=0).`);
-                return await pipeUpstream(gRes, gw.node, gw.provider, gwModel);
+                return await pipeUpstream(gRes, gw.node, gw.provider, gwModel, makeAutoContinueRetry(compactMsgs, gwModel));
               }
             } catch {}
           }
@@ -1513,7 +1675,7 @@ const server = http.createServer(async (req, res) => {
               });
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}, keep_alive=0, meta>=15t/s) após indisponibilidade da nuvem.`);
-                return await pipeUpstream(gRes, gw.node, gw.provider, gwModel);
+                return await pipeUpstream(gRes, gw.node, gw.provider, gwModel, makeAutoContinueRetry(compactMsgs, gwModel));
               }
             } catch {}
           }
@@ -1578,4 +1740,3 @@ server.listen(PORT, HOST, () => {
   console.log(`JARVIS_ORCHESTRATOR_LISTENING=http://${HOST}:${PORT}`);
   tick().catch(() => {});
 });
-

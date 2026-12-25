@@ -1,6 +1,6 @@
-﻿<#
+<#
 .SYNOPSIS
-  Scoped on-demand runner for Hermes Agent on <HOSTNAME>.
+  Scoped on-demand runner for Hermes Agent on DESKTOP-H99S3IU.
   Exits immediately after completing the single-shot task (0 MB idle RAM).
 #>
 param(
@@ -59,4 +59,3 @@ try {
     $apiKey = $null
     $env:OPENAI_API_KEY = $null
 }
-

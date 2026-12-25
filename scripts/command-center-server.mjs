@@ -1,4 +1,4 @@
-﻿import http from 'node:http';
+import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -15,7 +15,7 @@ const MISSION_ENGINE = 'C:\\ai-server\\scripts\\mission-engine.mjs';
 const TELEMETRY_DB = 'C:\\ai-server\\state\\telemetry.sqlite';
 const MISSIONS_DB = 'C:\\ai-server\\state\\missions.sqlite';
 const CHATS_FILE = 'C:\\ai-server\\state\\cc-chats.json';
-const OPENCLAW_CFG = 'C:\\Users\\<WINDOWS_USER>\\.openclaw\\openclaw.json';
+const OPENCLAW_CFG = 'C:\\Users\\Violi ctg 1\\.openclaw\\openclaw.json';
 const ENV_FILE = 'C:\\ai-server\\secrets\\.env';
 const CA_PEM = 'C:\\ai-server\\secrets\\tls\\minipc-local-ca.crt.pem';
 
@@ -72,7 +72,7 @@ function verifyGatewayPassword(pass) {
   const b = Buffer.from(GATEWAY_PW, 'utf8');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-const OPENCLAW_SQLITE = 'C:\\Users\\<WINDOWS_USER>\\.openclaw\\state\\openclaw.sqlite';
+const OPENCLAW_SQLITE = 'C:\\Users\\Violi ctg 1\\.openclaw\\state\\openclaw.sqlite';
 function verifyOpenClawDeviceToken(deviceId, token) {
   if (typeof token !== 'string' || token.length < 16 || token.length > 512 || /\s/.test(token)) return false;
   let db;
@@ -515,4 +515,3 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   console.log(`COMMAND_CENTER_V2_LISTENING=http://${HOST}:${PORT}`);
 });
-

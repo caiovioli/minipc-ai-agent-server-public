@@ -1,9 +1,9 @@
-﻿# Regras Operacionais e Contexto do Ambiente — Jarvis / Mini-PC
+# Regras Operacionais e Contexto do Ambiente — Jarvis / Mini-PC
 
 > Arquivo vivo enviado junto ao `handoff.md` para o DeepSeek Web em cada tarefa e auto-alimentado com aprendizados reais de execução.
 
 ## 1. Onde e Como Está Executando
-- **Host:** `<HOSTNAME>` (Windows, usuário `<WINDOWS_USER>`, shell padrão PowerShell 7.7.1 `pwsh.exe`).
+- **Host:** `DESKTOP-H99S3IU` (Windows, usuário `Violi ctg 1`, shell padrão PowerShell 7.7.1 `pwsh.exe`).
 - **Workspace principal (Sandbox):** `C:\ai-server\workspaces\ia-first`
 - **Pasta padrão para novos projetos/repositórios:** `C:\ai-server\workspaces\ia-first\projects\<repo>` *(obrigatório manter dentro de `ia-first` para que `write`/`edit` funcionem sem bloqueio de sandbox no modo Revisão automática)*
 - **Pasta de logs/handoffs:** `C:\ai-server\logs\handoffs\`
@@ -15,14 +15,14 @@
      - **Fase C (Auditoria Final Automática):** após concluir todos os `N` passos, o Jarvis envia o arquivo completo editado ao DeepSeek para auditoria `10/10` (`<ts>-<slug>-deepseek-review.md`).
   3. O **Executor Local** (OpenClaw + ferramentas PowerShell/arquivo/GitHub) **fragmenta o objetivo em um Roadmap de Execução em etapas pequenas (3 a 6 etapas)**, aplica **edições cirúrgicas por substituição de trechos**, salva a saída em `<ts>-<slug>-exec-log.md` e **nunca para diante de erros**: interpreta o que já foi entregue/salvo, consulta `<ts>-<slug>-deepseek-recovery.md` se necessário e prossegue etapa por etapa.
   4. **Ciclo de Auditoria Obrigatória (Meta `10/10`, Aceite `> 9/10`, Máximo `10x`):** antes de entregar qualquer resultado como pronto, o Executor deve rodar **checagem de sintaxe** (`node --check`, `py_compile`, validação HTML/CSS/JS) no arquivo completo já editado e **enviar o arquivo completo editado para auditoria no DeepSeek Web** buscando nota `10/10`. Se o DeepSeek apontar bugs ou sugerir melhorias (ou nota `<= 9/10`), aplicar as melhorias cirurgicamente, revalidar sintaxe e repetir a auditoria — **limitado a no máximo 10 ciclos**.
-  5. **Publicação Pública + Branch `main` + Link Externo + Download na Conversa:** **PROIBIDO** fazer `git push` antes de concluir a auditoria `> 9/10` (`*-deepseek-review.md`). Criar repositório GitHub **PÚBLICO** (`gh repo create <repo> --public --confirm`), usar obrigatoriamente a branch **`main`** (`git branch -M main`), incluir código + `README.md` + logs `.md`, ativar GitHub Pages quando houver HTML (`gh api -X POST repos/<GITHUB_USER>/<repo>/pages -f build_type=legacy -f "source[branch]=main" -f "source[path]=/"`) e **sempre** exibir na conversa links clicáveis de download (`https://<TAILSCALE_HOST>.ts.net/dl?...` e GitHub `raw`/`blob`).
+  5. **Publicação Pública + Branch `main` + Link Externo + Download na Conversa:** **PROIBIDO** fazer `git push` antes de concluir a auditoria `> 9/10` (`*-deepseek-review.md`). Criar repositório GitHub **PÚBLICO** (`gh repo create <repo> --public --confirm`), usar obrigatoriamente a branch **`main`** (`git branch -M main`), incluir código + `README.md` + logs `.md`, ativar GitHub Pages quando houver HTML (`gh api -X POST repos/caiovioli/<repo>/pages -f build_type=legacy -f "source[branch]=main" -f "source[path]=/"`) e **sempre** exibir na conversa links clicáveis de download (`https://mini-pc.taild8759d.ts.net/dl?...` e GitHub `raw`/`blob`).
 
 ## 2. Ferramentas Disponíveis no Ambiente
 - `pwsh.exe` (PowerShell 7.7.1)
 - `python` (Python 3)
 - `C:\ai-server\node24\node.exe` (Node.js 24)
 - `playwright`
-- `C:\Program Files\GitHub CLI\gh.exe` (`gh`, autenticado na conta `<GITHUB_USER>`)
+- `C:\Program Files\GitHub CLI\gh.exe` (`gh`, autenticado na conta `caiovioli`)
 - `C:\Program Files\Git\cmd\git.exe` (`git`)
 - **Skills Instaladas no OpenClaw (`~\.openclaw\skills\` e `C:\ai-server\workspaces\ia-first\skills\`):**
   - **Superpowers:** `using-superpowers`, `brainstorming`, `writing-plans`, `executing-plans`, `systematic-debugging`, `test-driven-development`, `verification-before-completion`, `requesting-code-review`, `receiving-code-review`, `subagent-driven-development`, `dispatching-parallel-agents`, `using-git-worktrees`, `finishing-a-development-branch`
@@ -44,7 +44,7 @@
 ## 4. Como Responder (Formato e Rubrica Nota >= 9/10)
 Para o Jarvis considerar sua resposta aprovada (**nota >= 9/10**), cumpra todos os critérios abaixo:
 1. **Zero chutes ou placeholders:** use apenas caminhos, comandos e binários reais listados na Seção 2.
-2. **Edições via `write`/`edit` e `exec` simples (CRÍTICO):** no modo *Revisão automática*, o `exec` do OpenClaw **bloqueia** comandos PowerShell multi-linha ou com `$VAR`, `if`, loops, subshells `$(...)` e heredocs (`@'...'@`) com erro `approval cannot safely bind this command`. **Contorno obrigatório:** para criar/alterar arquivos dentro de `C:\ai-server\workspaces\ia-first\`, use sempre as tools **`write` / `edit` / `read`**; se precisar rodar script complexo, grave-o com `write` em `.ps1`/`.py` e execute um comando simples de 1 linha (`pwsh -NoProfile -File caminho.ps1` ou `python caminho.py`).
+2. **Edições via `write`/`edit` e `exec` simples (CRÍTICO):** no modo *Revisão automática*, o `exec` do OpenClaw **bloqueia** comandos PowerShell multi-linha ou com `cd ... && ...`, `&&`, `;`, `$VAR`, `if`, loops, subshells `$(...)` e heredocs (`@'...'@`) com erro `approval cannot safely bind this command`. **Contorno obrigatório:** NUNCA use `cd` encadeado com `&&` ou `;`. Para `git`, use sempre `git -C <caminho> <subcomando>` em comando único de 1 linha. Para criar/alterar arquivos dentro de `C:\ai-server\workspaces\ia-first\`, use sempre as tools **`write` / `edit` / `read`**; se precisar rodar script complexo, grave-o com `write` em `.ps1`/`.py` e execute `pwsh -NoProfile -File caminho.ps1` ou `python caminho.py`.
 3. **Verificação pós-execução obrigatória:** inclua ao final um comando de teste/checagem que comprove objetivamente que o resultado funciona.
 4. **Autoavaliação explícita:** informe `Nota de Confiança: X/10` justificando os critérios acima; só entregue quando `>= 9/10`.
 
@@ -68,4 +68,4 @@ Toda resposta final ao usuário deve conter, além da resposta principal:
 - **`gh repo create` travando em prompt interativo:** **Contorno:** usar sempre `gh repo create <repo> --public --confirm` + `git branch -M main` + `gh api` para GitHub Pages.
 - **Regra de auto-documentação:** sempre que um novo bloqueio surgir e for contornado durante a execução, registrar o par `BLOQUEIO -> CONTORNO` em `regras.md` / `*-exec-log.md`.
 - `[2026-12-25]` BLOQUEIO: Exec denied (SYSTEM_RUN_DENIED: approval cannot safely bind this command): $ErrorActionPreference = -> CONTORNO: 1 🟢 Garantir diretório smoke-test New-Item -ItemType Directory -Force -Path 'C:\ai-server\workspaces\ia-first
-
+- `[2026-12-25]` BLOQUEIO: Exec denied (SYSTEM_RUN_DENIED: approval cannot safely bind this command): cd C:\ai-server\workspace -> CONTORNO: The user wants me to continue the task. The previous step failed because the command cd C:\ai-server\workspace

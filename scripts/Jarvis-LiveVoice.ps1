@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   JARVIS-LIVE (R$ 0): Conversa por voz com o modelo jarvis/live usando síntese/reconhecimento nativo do Windows.
   Fala apenas resumos humanos curtos sem ler código ou markdown.
