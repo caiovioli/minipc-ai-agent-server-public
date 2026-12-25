@@ -737,6 +737,18 @@ const server = http.createServer(async (req, res) => {
     const HANDOFFS_DIR = 'C:\\ai-server\\logs\\handoffs';
     const REGRAS_PATH = 'C:\\ai-server\\docs\\regras.md';
     if (!fs.existsSync(HANDOFFS_DIR)) fs.mkdirSync(HANDOFFS_DIR, { recursive: true });
+    const isStreamEarly = Boolean(body.stream);
+    let keepaliveTimer = null;
+    const stopKeepalive = () => { if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; } };
+    if (isStreamEarly) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': jarvis-connected\n\n');
+      keepaliveTimer = setInterval(() => {
+        try { if (!res.writableEnded) res.write(': keepalive\n\n'); } catch { stopKeepalive(); }
+      }, 8000);
+      req.on('close', stopKeepalive);
+    }
+
     const tsTag = new Date().toISOString().replace(/[:.]/g, '-');
 
     const appendLearningToRegras = (learningLine) => {
@@ -760,6 +772,7 @@ const server = http.createServer(async (req, res) => {
     // Strip OpenClaw runtime/metadata wrappers to extract the real human prompt
     const extractHumanObjective = (txt) => {
       let s = String(txt || '');
+      s = s.replace(/\[[A-Za-z]{3}\s+\d{4}-\d{2}-\d{2}[^\]]*\]\s*(?:Conversation info:\s*(?:⟦openclaw:ctx⟧\s*)?)?/gi, ' ');
       s = s.replace(/For this turn only[\s\S]*?(?:End OpenClaw runtime context\.|End turn instructions\.|$)/gi, ' ');
       s = s.replace(/This turn only:[\s\S]*?End turn instructions\./gi, ' ');
       s = s.replace(/Continue the current task from the existing transcript[\s\S]*?(?=\n\n|$)/gi, ' ');
@@ -1125,10 +1138,13 @@ const server = http.createServer(async (req, res) => {
       const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];
       const gatedBody = { ...body, messages: [...extraMsgs, ...msgs] };
       const pipeUpstream = async (upRes, nodeName, provName, modelName) => {
-        res.writeHead(upRes.status, {
-          'Content-Type': upRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
-          'Cache-Control': 'no-cache'
-        });
+        stopKeepalive();
+        if (!res.headersSent) {
+          res.writeHead(upRes.status, {
+            'Content-Type': upRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
+            'Cache-Control': 'no-cache'
+          });
+        }
         if (!upRes.body) {
           recordTelemetry(nodeName, provName, modelName, 0, 0, null, Date.now() - startedTools, upRes.ok ? 'ok' : `http_${upRes.status}`);
           return res.end();
@@ -1148,7 +1164,7 @@ const server = http.createServer(async (req, res) => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
           body: JSON.stringify({ ...gatedBody, model: 'tools' }),
-          signal: AbortSignal.timeout(65000)
+          signal: AbortSignal.timeout(25000)
         });
         if (fRes.ok) {
           return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools');
@@ -1161,19 +1177,19 @@ const server = http.createServer(async (req, res) => {
       const allNonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
       let nonSysMsgs = allNonSys.slice(-4);
       const totalChars = [...extraMsgs, ...sysMsgs, ...allNonSys].reduce((acc, m) => acc + (typeof m?.content === 'string' ? m.content.length : JSON.stringify(m?.content || '').length), 0);
-      if (totalChars > 9500 && allNonSys.length > 3) {
+      if (totalChars > 6800 && allNonSys.length > 3) {
         const hermesMsgs = await compactWithHermes(allNonSys, 'failover GPU 16k');
         if (hermesMsgs && hermesMsgs.length > 0) {
-          nonSysMsgs = hermesMsgs.slice(-6);
+          nonSysMsgs = hermesMsgs.slice(-4);
         }
       }
       const compactForGpu16k = (arr) => {
-        let budget = 9500;
+        let budget = 6800;
         const out = [];
         for (const m of arr) {
           if (!m) continue;
           const raw = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
-          const cap = m.role === 'system' ? 3500 : 1200;
+          const cap = m.role === 'system' ? 2500 : 1000;
           const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[compactado; plano completo em C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md]` : raw;
           if (budget - clipped.length < 0 && out.length >= 2) continue;
           budget -= clipped.length;
@@ -1223,14 +1239,14 @@ const server = http.createServer(async (req, res) => {
               } catch {}
             }
           }
-          const candidates = PREFERRED_MODELS['ollama-avell'][avellRole] || PREFERRED_MODELS['ollama-avell'].orchestration;
+          const candidates = (PREFERRED_MODELS['ollama-avell'][avellRole] || PREFERRED_MODELS['ollama-avell'].orchestration).slice(0, 2);
           for (const gwModel of candidates) {
             try {
               const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
-                signal: AbortSignal.timeout(90000)
+                signal: AbortSignal.timeout(55000)
               });
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls sequencial para ${gw.worker_id} (${gw.provider}/${gwModel}, papel=${avellRole}, keep_alive=0).`);
@@ -1246,7 +1262,7 @@ const server = http.createServer(async (req, res) => {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
-                signal: AbortSignal.timeout(90000)
+                signal: AbortSignal.timeout(55000)
               });
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}, keep_alive=0, meta>=15t/s) após indisponibilidade da nuvem.`);
@@ -1256,12 +1272,16 @@ const server = http.createServer(async (req, res) => {
           }
         }
       }
+      stopKeepalive();
       if (!res.headersSent) { res.writeHead(503); return res.end(JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponíveis no momento' } })); }
+      res.write(`data: ${JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponíveis no momento' } })}\n\n`);
+      res.write('data: [DONE]\n\n');
       return res.end();
     }
 
     if (stream) {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      stopKeepalive();
+      if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       try {
         res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`);
         await smartChat(promptText, (delta) => {
