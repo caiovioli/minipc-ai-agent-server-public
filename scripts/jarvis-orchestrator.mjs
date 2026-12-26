@@ -644,7 +644,7 @@ async function probeWorkers() {
       if (r.ok) {
         if (w.state === 'cooldown' && w.last_error === 'probe_offline') {
           db.prepare("UPDATE jarvis_workers SET state='idle', cooldown_until=0, last_error='', last_health_check=? WHERE worker_id=?").run(now, w.worker_id);
-        } else {
+        } else if (!isFastMode) {
           db.prepare("UPDATE jarvis_workers SET last_health_check=? WHERE worker_id=?").run(now, w.worker_id);
         }
         return;
@@ -1115,6 +1115,8 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({
       object: 'list',
       data: [
+        { id: 'fast', object: 'model', created: nowSec, owned_by: 'jarvis' },
+        { id: 'robust', object: 'model', created: nowSec, owned_by: 'jarvis' },
         { id: 'auto', object: 'model', created: nowSec, owned_by: 'jarvis' },
         { id: 'live', object: 'model', created: nowSec, owned_by: 'jarvis' }
       ]
@@ -1122,9 +1124,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/v1/chat/completions' && req.method === 'POST') {
     const body = await readBody(req).catch(() => ({}));
-    const reqModel = String(body.model || 'auto');
+    const reqModel = String(body.model || 'fast');
     const isLiveVoice = reqModel === 'live' || reqModel.endsWith('/live');
-    const outModelId = isLiveVoice ? 'jarvis/live' : 'jarvis/auto';
+    const isRobustMode = reqModel === 'robust' || reqModel.endsWith('/robust');
+    const isFastMode = !isLiveVoice && !isRobustMode;
+    const outModelId = isLiveVoice ? 'jarvis/live' : (isRobustMode ? 'jarvis/robust' : 'jarvis/fast');
     const msgs = Array.isArray(body.messages) ? body.messages : [];
     const lastMsg = msgs[msgs.length - 1];
     const lastUser = [...msgs].reverse().find(m => m && m.role === 'user');
@@ -1669,6 +1673,29 @@ const server = http.createServer(async (req, res) => {
         let activeStep = 1;
         let stepDesc = effectiveObjective;
 
+        if (isFastMode) {
+          // JARVIS-FAST: 1 unica chamada direta ao DeepSeek sem Fase A separada e sem auditoria
+          const fastArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', '--download-dir', dlDir];
+          if (fs.existsSync(REGRAS_PATH)) fastArgs.push('--file', REGRAS_PATH);
+          fastArgs.push('--file', handoffPath);
+          for (const pf of projectFiles.slice(0, 2)) fastArgs.push('--file', pf);
+          fastArgs.push(`Modo JARVIS-FAST (execucao direta sem auditoria): Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Forneca diretamente o raciocinio objetivo e os passos/acoes exatas (write/edit ou comando exec simples em 1 linha sem $VAR/if/loops/heredoc) para executar agora ate concluir.`);
+          const dsStarted = Date.now();
+          const { stdout: dsOut } = await withLiveHeartbeat(
+            'JARVIS-FAST -> DeepSeek Web (raciocinio direto)',
+            () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', fastArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 })),
+            `Modo rápido: "${effectiveObjective.slice(0, 120)}"`
+          );
+          const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
+          emitProgress(`🟢 **JARVIS-FAST: raciocínio recebido do DeepSeek** (${dsSec}s) | 🟡 Executando na sequência...\n`);
+          const dsPlan = fixMojibake(String(dsOut || '').trim());
+          deepseekBusyCount = 0;
+          const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
+          const planDoc = `# Resposta DeepSeek (JARVIS-FAST, ${convSlug}) — ${new Date().toISOString()}\n\n${dsPlan}\n`;
+          fs.writeFileSync(planPath, planDoc, 'utf8');
+          try { fs.writeFileSync(workspacePlanPath, planDoc, 'utf8'); fs.writeFileSync(latestFallbackPlanPath, planDoc, 'utf8'); } catch {}
+          deepseekNotice = `[JARVIS-FAST | RACIOCINIO DEEPSEEK (${dsSec}s)]: ${planPath}\n\n${dsPlan.slice(0, 16000)}\n\nMODO JARVIS-FAST: Execute diretamente na sequencia com write/edit/exec simples e entregue o resultado final sem rodar ciclos extras de auditoria.`;
+        } else {
         if (resumedRoadmap?.state && !resumedRoadmap.state.auditDone && Array.isArray(resumedRoadmap.state.steps) && resumedRoadmap.state.steps.length > 0) {
           rmSteps = resumedRoadmap.state.steps;
           totalSteps = Number(resumedRoadmap.state.totalSteps || rmSteps.length || 1);
@@ -1678,7 +1705,7 @@ const server = http.createServer(async (req, res) => {
             try { fs.copyFileSync(resumedRoadmap.state.roadmapMdPath, roadmapMdPath); } catch {}
           }
           emitProgress(`🟢 **Roadmap retomado** (Passo ${activeStep}/${totalSteps})\n${renderLiveRoadmap(rmSteps, activeStep - 1, activeStep, `Retomando Passo ${activeStep}`)}`);
-        } else {
+        } else if (!isFastMode) {
           // Fase A: 1a chamada ao DeepSeek -> SOMENTE Roadmap ultra detalhado e robusto
           const rmArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
           if (fs.existsSync(REGRAS_PATH)) rmArgs.push('--file', REGRAS_PATH);
@@ -1775,6 +1802,7 @@ const server = http.createServer(async (req, res) => {
             `REGRA SECRETA DA IA LOCAL — AUDITORIA PRE-ENTREGA EM 2 ETAPAS (C1 INDIVIDUAL --new -> C2 GLOBAL 10x, META SECRETA > 9/10): (1) valide sintaxe (node --check / py_compile / HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) ETAPA C1 (INDIVIDUAL): antes da auditoria global, rode 1 chamada --new no DeepSeek para CADA um dos 8 quesitos separadamente (1. Estrutura de codigo, 2. Otimizacao, 3. Layout, 4. Frontend, 5. Backend, 6. UX, 7. Copy, 8. Mobile), alterando SOMENTE aquele quesito por vez com precisao cirurgica; (3) ETAPA C2 (GLOBAL): somente apos concluir os 8 ajustes individuais, envie o ARQUIVO COMPLETO ao DeepSeek (--new) SEM revelar a meta > 9/10 — peca SEMPRE nota 10/10 em TODOS os 8 quesitos juntos, com pesquisa online (concorrentes, datas, moedas, fatos), codigo limpo sem redundancias, linguagem simples, SVG no lugar de emojis e fonte Manrope. Salve em ${HANDOFFS_DIR}\\${tsTag}-${convSlug}-deepseek-review.md; (4) REGRA SECRETA: se QUALQUER quesito vier <= 9/10 na Etapa C2, aplique as melhorias, revalide sintaxe e repita a auditoria global em TODOS os 8 quesitos — ate no maximo 10 ciclos. So apos aprovado (> 9/10 em tudo), publique em repositorio GitHub PUBLICO (--public) + link externo + logs (${HANDOFFS_DIR}) + docs.`
           ].join('\n');
         }
+        }
       } catch (dsErr) {
         const reason = String(dsErr?.stderr || dsErr?.message || dsErr).replace(/\s+/g, ' ').trim().slice(0, 220);
         fs.writeFileSync(planPath, `# Erro DeepSeek — ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n- **Erro:** ${reason}\n`, 'utf8');
@@ -1782,7 +1810,7 @@ const server = http.createServer(async (req, res) => {
         if (/DEEPSEEK_SERVER_BUSY|server is busy|servidor ocupado/i.test(reason)) {
           const pauseMsg = scheduleDeepSeekBusyCooldown(reason.slice(0, 90), `${effectiveObjective.slice(0, 200)} | Passo: ${stepDesc || ''}`);
           deepseekNotice = `[AVISO DEEPSEEK INDISPONIVEL]: ${pauseMsg}\n\nNAO dependa do DeepSeek para responder agora: informe claramente ao usuário que está sem o DeepSeek no momento e entregue a MELHOR resposta possível com os recursos disponíveis (FreeLM/Avell/tools).`;
-        } else {
+        } else if (!isFastMode) {
           deepseekNotice = `[AVISO DEEPSEEK]: A consulta automatica ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. Informe que esta sem o DeepSeek no momento, entregue a melhor resposta possivel por etapas concretas, publique no GitHub quando aplicavel e reporte o aviso ao final.`;
         }
       }
@@ -1857,7 +1885,7 @@ const server = http.createServer(async (req, res) => {
           logEvent('', '', 'warn', `[DEEPSEEK_RECOVERY_ERROR] ${String(recErr?.message || recErr).slice(0, 180)}`);
           deepseekNotice = `${antiLoopWarn}[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). ${/cannot safely bind|cd\s+.*&&/i.test(toolOut) ? 'CONTORNO PS OBRIGATORIO: NUNCA passe comando PowerShell complexo/multi-linha/$VAR/&&/; no exec. Grave o script em .jarvis-tmp/run.ps1 via tool write e execute apenas "pwsh -NoProfile -File .jarvis-tmp/run.ps1" (ou "git -C <caminho> <cmd>" em 1 linha). ' : ''}NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem e avance para a proxima etapa do roadmap.`;
         }
-      } else {
+      } else if (!isFastMode) {
         // Sucesso na execucao de ferramenta -> se houver proximo passo no Roadmap do DeepSeek, consulta o DeepSeek para o Passo K+1/N
         try {
           const rmStateFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
@@ -2123,8 +2151,8 @@ const server = http.createServer(async (req, res) => {
                 }
               }
               const hasRoadmap = /Roadmap de Execu/i.test(textAcc);
-              if (sawTextContent && !sawToolCalls) {
-                // Fase C: Auditoria Final Automatica no DeepSeek antes de liberar a resposta final
+              if (sawTextContent && !sawToolCalls && !isFastMode) {
+                // Fase C: Auditoria Final Automatica no DeepSeek (somente JARVIS-ROBUST)
                 let auditLine = '';
                 try {
                   const rmStateFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
@@ -2170,7 +2198,7 @@ const server = http.createServer(async (req, res) => {
                             const retriedC1 = await retryFn(st, c1Nudge);
                             if (retriedC1) return;
                           }
-                        } else {
+                        } else if (!isFastMode) {
                         const revPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-review.md`);
                         const revArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
                         if (fs.existsSync(REGRAS_PATH)) revArgs.push('--file', REGRAS_PATH);
@@ -2228,10 +2256,10 @@ const server = http.createServer(async (req, res) => {
             if (textAcc.trim().length >= 16 && !/^\s*(?:\{|```)/.test(textAcc)) {
               flushPending();
               res.write(Buffer.from(value));
-            } else {
+            } else if (!isFastMode) {
               pendingBuffer.push(Buffer.from(value));
             }
-          } else {
+          } else if (!isFastMode) {
             res.write(Buffer.from(value));
           }
         }
@@ -2303,7 +2331,7 @@ const server = http.createServer(async (req, res) => {
         } else if (hermesInFlightBySlug.has(convSlug)) {
           const hm = await withLiveHeartbeat('Aguardando Hermes paralelo concluir', () => hermesInFlightBySlug.get(convSlug));
           if (hm && hm.length > 0) nonSysMsgs = hm.slice(-4);
-        } else {
+        } else if (!isFastMode) {
           const hermesMsgs = await withLiveHeartbeat(`Hermes ContextCompressor (${allNonSys.length} msgs)`, () => compactWithHermes(allNonSys, 'failover GPU 16k'));
           if (hermesMsgs && hermesMsgs.length > 0) {
             hermesFailoverCache.set(convSlug, { msgCount: allNonSys.length, msgs: hermesMsgs });
@@ -2324,7 +2352,7 @@ const server = http.createServer(async (req, res) => {
           // Ollama rejects orphan role:'tool' without preceding assistant tool_calls -> convert to user note
           if (m.role === 'tool') {
             out.push({ role: 'user', content: `[Resultado da ferramenta]: ${clipped}` });
-          } else {
+          } else if (!isFastMode) {
             out.push({ ...m, content: clipped });
           }
         }
@@ -2391,7 +2419,7 @@ const server = http.createServer(async (req, res) => {
               }
             } catch {}
           }
-        } else {
+        } else if (!isFastMode) {
           const candidates = ['qwen3.5:4b', 'nemotron-3-nano:4b'];
           for (const gwModel of candidates) {
             try {
