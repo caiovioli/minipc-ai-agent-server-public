@@ -1268,6 +1268,8 @@ const server = http.createServer(async (req, res) => {
       s = s.replace(/Continue the current task from the existing transcript[\s\S]*?(?=\n\n|$)/gi, ' ');
       s = s.replace(/"?\s*block from OpenClaw runtime context[\s\S]*?(?:End OpenClaw runtime context\.|$)/gi, ' ');
       s = s.replace(/End OpenClaw runtime context\./gi, ' ');
+      s = s.replace(/System prompt update\.[\s\S]*?(?:End OpenClaw runtime context\.|$)/gi, ' ');
+      s = s.replace(/\[Policy digest from AGENTS\.md\][\s\S]*$/gi, ' ');
       s = s.replace(/OpenClaw runtime context:[\s\S]*?End OpenClaw runtime context\./gi, ' ');
       s = s.replace(/OpenClaw runtime context:[\s\S]*?(?=\n\n|$)/gi, ' ');
       s = s.replace(/Conversation info \(untrusted metadata\):[\s\S]*?```json[\s\S]*?```/gi, ' ');
@@ -1431,9 +1433,12 @@ const server = http.createServer(async (req, res) => {
     if (awaitingFast?.slug) lastActiveConvSlug = awaitingFast.slug;
     else if (resumedRoadmap?.slug) lastActiveConvSlug = resumedRoadmap.slug;
     const executingFast = isFastMode ? (awaitingFast ? null : findFastStateByStage('executing', activeSessionKey, convSlug)) : null;
+    const preparingFast = isFastMode ? (awaitingFast || executingFast ? null : findFastStateByStage('preparing_files', activeSessionKey, convSlug)) : null;
     const fastStage = !isFastMode
       ? ''
-      : ((awaitingFast || immediateExecRequested || ((lastMsg?.role === 'tool' || lastMsg?.role !== 'user') && executingFast)) ? 'executing' : 'awaiting_confirmation');
+      : ((awaitingFast || immediateExecRequested || ((lastMsg?.role === 'tool' || lastMsg?.role !== 'user') && executingFast))
+          ? 'executing'
+          : (((lastMsg?.role === 'tool' || lastMsg?.role !== 'user') && preparingFast) ? 'preparing_files' : 'awaiting_confirmation'));
 
     const buildConversationTranscript = (allMsgs) => {
       const lines = [];
@@ -1778,7 +1783,30 @@ const server = http.createServer(async (req, res) => {
         let stepDesc = effectiveObjective;
 
         if (isFastMode) {
-          if (fastStage === 'awaiting_confirmation') {
+          const needsFileDiscovery = fastStage === 'awaiting_confirmation' && projectFiles.length === 0 && /vps|forger-airdrop|airdrop|topwanted|resources|server|ssh|rcon|arquivo|script|repo|investigar|corrigir|bug/i.test(effectiveObjective);
+          if (needsFileDiscovery) {
+            const cacheDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-cache', convSlug);
+            if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
+            saveFastStateFile(convSlug, {
+              stage: 'preparing_files',
+              sessionKey: activeSessionKey,
+              objective: effectiveObjective,
+              handoffPath,
+              cacheDir,
+              projectFiles: [],
+              editedFiles: [],
+              hadToolExec: false,
+              retryNudged: false
+            });
+            emitProgress(`🟡 **JARVIS-FAST (Etapa 0 — Coleta & Backup Pré-DeepSeek):** Buscando/baixando arquivos necessários antes de chamar o DeepSeek...\n`);
+            deepseekNotice = [
+              `[JARVIS-FAST — ETAPA 0 | COLETA DE ARQUIVOS ANTES DO DEEPSEEK]:`,
+              `Objetivo: "${redactSecrets(effectiveObjective.slice(0, 300))}"`,
+              `Pasta local para baixar/salvar arquivos encontrados (dentro do sandbox): ${cacheDir}`,
+              '',
+              'INSTRUCAO OBRIGATORIA DA ETAPA 0: Ainda NAO chame nem dependa do DeepSeek agora. Primeiro encontre e baixe os arquivos relevantes (da VPS via ssh/scp para ' + cacheDir + ', ou do GitHub/workspace) e rode preedit-backup.mjs neles. Quando terminar de baixar os arquivos, responda listando exatamente os caminhos baixados para enviarmos tudo ao DeepSeek.'
+            ].join('\n');
+          } else if (fastStage === 'awaiting_confirmation') {
             // JARVIS-FAST Etapa 1: Elabora Roadmap completo no DeepSeek, atualiza GitHub e pede confirmacao do usuario
             const fastArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', '--download-dir', dlDir];
             if (fs.existsSync(REGRAS_PATH)) fastArgs.push('--file', REGRAS_PATH);
@@ -2214,7 +2242,8 @@ const server = http.createServer(async (req, res) => {
       const BLOCKED_LOOP_TOOLS = new Set(['sessions_yield', 'tool_search', 'tool_describe', 'session_project', 'memory_search', 'ask_user', 'dashboard', 'portal', 'presence', 'screen']);
       const rawTools = Array.isArray(body.tools) ? body.tools : [];
       const hasCoreExecTools = rawTools.some(t => ['write', 'edit', 'exec'].includes(t?.function?.name));
-      const filteredTools = (isFastMode && fastStage === 'awaiting_confirmation')
+      const effectiveFastStage = (isFastMode && /ETAPA 0 \| COLETA DE ARQUIVOS/i.test(deepseekNotice || '')) ? 'preparing_files' : fastStage;
+      const filteredTools = (isFastMode && effectiveFastStage === 'awaiting_confirmation')
         ? []
         : (hasCoreExecTools ? rawTools.filter(t => !BLOCKED_LOOP_TOOLS.has(t?.function?.name)) : rawTools);
       if (!filteredTools.length) { delete gatedBody.tools; delete gatedBody.tool_choice; }
@@ -2464,6 +2493,52 @@ const server = http.createServer(async (req, res) => {
                     continue;
                   }
                 }
+              } else if (sawTextContent && !sawToolCalls && isFastMode && effectiveFastStage === 'preparing_files') {
+                // Etapa 0 concluida: coleta arquivos baixados em cacheDir e chama DeepSeek Etapa 1 com os arquivos reais anexados
+                let prepBlock = '';
+                try {
+                  const fSt = readFastStateFile(convSlug);
+                  const collected = [];
+                  const walkDir = (dir) => {
+                    if (!dir || !fs.existsSync(dir)) return;
+                    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+                      const fp = path.join(dir, ent.name);
+                      if (ent.isDirectory()) walkDir(fp);
+                      else if (!/\.(?:env|key|pem|pub|bak)$/i.test(ent.name) && !/secrets|rcon|password|token|id_ed25519|topwanted_vps/i.test(ent.name) && fs.statSync(fp).size <= 1500000) {
+                        collected.push(fp);
+                      }
+                    }
+                  };
+                  walkDir(fSt?.cacheDir);
+                  const mergedFiles = Array.from(new Set([...(fSt?.editedFiles || []), ...collected])).slice(0, 3);
+                  const dsPrepArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
+                  if (fs.existsSync(REGRAS_PATH)) dsPrepArgs.push('--file', REGRAS_PATH);
+                  if (fSt?.handoffPath && fs.existsSync(fSt.handoffPath)) dsPrepArgs.push('--file', fSt.handoffPath);
+                  for (const cf of mergedFiles) dsPrepArgs.push('--file', cf);
+                  dsPrepArgs.push(`Modo JARVIS-FAST — ETAPA 1 (ROADMAP PARA CONFIRMACAO COM ARQUIVOS COLETADOS): Objetivo Geral: "${redactSecrets(effectiveObjective.slice(0, 260))}". Os arquivos relevantes (${mergedFiles.length}) foram coletados e anexados. Elabore de forma objetiva e clara o Roadmap completo para o usuario confirmar se e isso que ele busca.`);
+                  const tP0 = Date.now();
+                  const { stdout: dpOut } = await withLiveHeartbeat(
+                    'JARVIS-FAST Etapa 1/2 -> DeepSeek Web (Roadmap com arquivos coletados)',
+                    () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', dsPrepArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 })),
+                    `Roadmap com ${mergedFiles.length} arquivo(s) coletado(s)`
+                  );
+                  const dpSec = ((Date.now() - tP0) / 1000).toFixed(1);
+                  const dpTxt = fixMojibake(String(dpOut || '').trim());
+                  const rmOutPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-roadmap.md`);
+                  fs.writeFileSync(rmOutPath, `# Roadmap JARVIS-FAST Etapa 1/2 (${convSlug}) — ${new Date().toISOString()}\n\n${dpTxt}\n`, 'utf8');
+                  await syncFastGitHubCheckpoint(convSlug, 'etapa-1-roadmap', rmOutPath, mergedFiles);
+                  saveFastStateFile(convSlug, { stage: 'awaiting_confirmation', roadmapMdPath: rmOutPath, planPath: rmOutPath, projectFiles: mergedFiles });
+                  prepBlock = fixMojibake(`\n\n---\n\n## 🚀 Roadmap Elaborado (DeepSeek Web — ${dpSec}s, ${mergedFiles.length} arquivo(s) anexado(s))\n${dpTxt.slice(0, 6000)}\n\n❓ **Confirma que é exatamente isso que está buscando?** Responda **\`sim\`** ou **\`pode executar\`** para iniciar a Etapa 2.\n`);
+                } catch (pErr) {
+                  logEvent('', '', 'warn', `[JARVIS_FAST_PREP_ERR] ${String(pErr?.message || pErr).slice(0, 160)}`);
+                }
+                if (prepBlock) {
+                  flushPending();
+                  const extraChunk = `data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: prepBlock }, finish_reason: null }] })}\n\n`;
+                  const idx = chunkStr.indexOf('data: [DONE]');
+                  res.write(chunkStr.slice(0, idx) + extraChunk + chunkStr.slice(idx));
+                  continue;
+                }
               } else if (sawTextContent && !sawToolCalls && isFastMode && fastStage === 'executing') {
                 // JARVIS-FAST Etapa 2 (pos-execucao): atualiza GitHub -> sobe resultados para auditoria no DeepSeek -> reporta -> atualiza GitHub
                 let fastAuditBlock = '';
@@ -2565,21 +2640,22 @@ const server = http.createServer(async (req, res) => {
 
       const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
       const allNonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
-      const compactForCloud = (arr, maxBudget = 18000) => {
-        let budget = maxBudget;
+      const compactForCloud = (arr, maxBudget = 20000) => {
+        const total = arr.reduce((a, m) => a + (m ? String(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')).length : 0), 0);
         const out = [];
         for (let i = 0; i < arr.length; i++) {
           const m = arr[i];
           if (!m) continue;
-          const isRecent = i >= arr.length - 2;
           const raw = redactSecrets(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || ''));
-          const cap = m.role === 'system' ? 7500 : (isRecent ? 3500 : 1200);
-          const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[resumido p/ economia de tokens]` : raw;
-          if (budget - clipped.length < 0 && out.length >= 2) continue;
-          budget -= clipped.length;
+          let finalTxt = raw;
+          if (total > maxBudget) {
+            const isRecent = i >= arr.length - 2;
+            const cap = m.role === 'system' ? 8000 : (isRecent ? 4000 : 1200);
+            finalTxt = raw.length > cap ? `${raw.slice(0, cap)}\n...[resumido p/ economia de tokens]` : raw;
+          }
           out.push({
             role: m.role,
-            content: clipped,
+            content: finalTxt,
             ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
             ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
             ...(m.name ? { name: m.name } : {})
@@ -2590,10 +2666,10 @@ const server = http.createServer(async (req, res) => {
       const cloudNonSys = (allNonSys.length > 6 && hermesFailoverCache.get(convSlug)?.msgs?.length)
         ? [...hermesFailoverCache.get(convSlug).msgs.slice(-2), ...allNonSys.slice(-4)]
         : allNonSys.slice(-6);
-      const freelmMsgs = compactForCloud([...extraMsgs, ...sysMsgs, ...cloudNonSys], 18000);
+      const freelmMsgs = compactForCloud([...extraMsgs, ...sysMsgs, ...cloudNonSys], 20000);
       const freelmModelAlias = filteredTools.length > 0 ? 'tools' : 'fast';
       // Uso seletivo do FreeLM (economizar cota): só prioriza FreeLM no turno inicial do usuário, criação/edição complexa ou recuperação/auditoria; turnos rotineiros usam GPU local primeiro.
-      const isPresentationOnly = isFastMode && fastStage === 'awaiting_confirmation';
+      const isPresentationOnly = isFastMode && effectiveFastStage === 'awaiting_confirmation';
       const isComplexTask = /NOVOS PASSOS DEEPSEEK|AUDITORIA|\.html|landing|pagina|criar\s+.*arquivo|aplicar\s+melhorias/i.test(`${effectiveObjective} ${deepseekNotice || ''}`);
       const shouldUseFreeLMFirst = !isPresentationOnly && (isComplexTask || (lastMsg?.role === 'tool' && /error|denied|failed/i.test(String(lastMsg?.content || ''))));
       if (shouldUseFreeLMFirst) {
@@ -2629,16 +2705,20 @@ const server = http.createServer(async (req, res) => {
           }
         }
       }
-      const compactForGpu16k = (arr) => {
-        let budget = 6800;
+      const compactForGpu16k = (arr, maxBudget = 12000) => {
+        const total = arr.reduce((a, m) => a + (m ? String(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')).length : 0), 0);
+        let budget = maxBudget;
         const out = [];
         for (const m of arr) {
           if (!m) continue;
           const raw = redactSecrets(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || ''));
-          const cap = m.role === 'system' ? 2500 : 1000;
-          const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[compactado; plano completo em C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md]` : raw;
-          if (budget - clipped.length < 0 && out.length >= 2) continue;
-          budget -= clipped.length;
+          let clipped = raw;
+          if (total > maxBudget) {
+            const cap = m.role === 'system' ? 3500 : 1400;
+            clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[compactado; plano completo em C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md]` : raw;
+            if (budget - clipped.length < 0 && out.length >= 2) continue;
+            budget -= clipped.length;
+          }
           // Ollama rejects orphan role:'tool' without preceding assistant tool_calls -> convert to user note
           if (m.role === 'tool') {
             out.push({ role: 'user', content: `[Resultado da ferramenta]: ${clipped}` });
