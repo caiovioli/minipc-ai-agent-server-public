@@ -36,7 +36,10 @@ let lastActiveSessionKey = '';
 let lastAvellModelLoaded = '';
 let deepseekBusyUntil = 0;
 let deepseekBusyTimer = null;
+let deepseekBusyCount = 0;
+const MAX_DEEPSEEK_BUSY_RETRIES = 6;
 let forceDeepSeekNewChatNext = false;
+let lastBusyDeepSeekPrompt = '';
 const hermesFailoverCache = new Map();
 const hermesInFlightBySlug = new Map();
 const REFINEMENT_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\latest-refinement.json';
@@ -1506,12 +1509,21 @@ const server = http.createServer(async (req, res) => {
       } catch {}
     };
 
-    const scheduleDeepSeekBusyCooldown = (reasonTxt) => {
+    const scheduleDeepSeekBusyCooldown = (reasonTxt, failedPrompt = '') => {
+      deepseekBusyCount++;
+      if (failedPrompt) lastBusyDeepSeekPrompt = String(failedPrompt).slice(0, 600);
+      if (deepseekBusyCount > MAX_DEEPSEEK_BUSY_RETRIES) {
+        const stopMsg = `🔴 **DeepSeek Web permaneceu em "Server Busy" após ${MAX_DEEPSEEK_BUSY_RETRIES} tentativas (60 min).** Pausado definitivamente para poupar recursos — envie \`continue até o final\` quando quiser tentar novamente.`;
+        logEvent('', '', 'warn', stopMsg);
+        injectUiStatus(stopMsg);
+        deepseekBusyCount = 0;
+        return stopMsg;
+      }
       const waitMs = 10 * 60 * 1000;
       deepseekBusyUntil = Date.now() + waitMs;
       forceDeepSeekNewChatNext = true;
       const resumeAt = new Date(deepseekBusyUntil).toLocaleTimeString('pt-BR', { hour12: false });
-      const msg = `⏸️ **DeepSeek Web em "Server Busy"** (${reasonTxt}). Poupando recursos (nuvem/GPU em espera) por **10 minutos**; retomada automática agendada para **${resumeAt}** em nova conversa (\`--new\`).`;
+      const msg = `⏸️ **DeepSeek Web em "Server Busy"** (tentativa ${deepseekBusyCount}/${MAX_DEEPSEEK_BUSY_RETRIES}: ${reasonTxt}). Poupando recursos por **10 minutos**; retomada automática agendada para **${resumeAt}** em nova conversa (\`--new\`).`;
       logEvent('', '', 'warn', msg);
       injectUiStatus(msg);
       if (!deepseekBusyTimer && activeSessionKey) {
@@ -1688,7 +1700,8 @@ const server = http.createServer(async (req, res) => {
           if (fs.existsSync(roadmapMdPath)) dsArgs.push('--file', roadmapMdPath);
           for (const pf of projectFiles.slice(0, 2)) dsArgs.push('--file', pf);
         }
-        dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}". Priorize QUALIDADE MAXIMA (10/10), eficiencia e precisao: para paginas web, use fonte padrao Manrope, ilustracoes/icones SVG no lugar de emojis, linguagem simples sem redundancias e codigo limpo; para arquivos novos ou edicoes grandes, forneca o codigo completo para write/edit (comandos exec sempre em 1 linha simples sem $VAR/if/loops/heredoc).`);
+        dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}".${lastBusyDeepSeekPrompt ? ` (Contexto pendente anterior: ${lastBusyDeepSeekPrompt.slice(0, 220)})` : ''} Priorize QUALIDADE MAXIMA (10/10), eficiencia e precisao: para paginas web, use fonte padrao Manrope, ilustracoes/icones SVG no lugar de emojis, linguagem simples sem redundancias e codigo limpo; para arquivos novos ou edicoes grandes, forneca o codigo completo para write/edit (comandos exec sempre em 1 linha simples sem $VAR/if/loops/heredoc).`);
+        lastBusyDeepSeekPrompt = '';
         const dsStarted = Date.now();
         const { stdout: dsOut } = await withLiveHeartbeat(
           `DeepSeek Web (Passo ${activeStep}/${totalSteps})`,
@@ -1702,6 +1715,7 @@ const server = http.createServer(async (req, res) => {
         const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
         emitProgress(`🟢 **Passo ${activeStep}/${totalSteps} recebido do DeepSeek** (${dsSec}s) | 🟡 Iniciando execução...\n`);
         const dsPlan = fixMojibake(String(dsOut || '').trim());
+        deepseekBusyCount = 0;
         const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
         const planDoc = `# Resposta DeepSeek Passo 1/${totalSteps} (${convSlug}) — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n- **Roadmap:** \`${roadmapMdPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
         fs.writeFileSync(planPath, planDoc, 'utf8');
@@ -1748,7 +1762,7 @@ const server = http.createServer(async (req, res) => {
         fs.writeFileSync(planPath, `# Erro DeepSeek — ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n- **Erro:** ${reason}\n`, 'utf8');
         logEvent('', '', 'warn', `[DEEPSEEK_WEB_ERROR] ${reason}`);
         if (/DEEPSEEK_SERVER_BUSY|server is busy|servidor ocupado/i.test(reason)) {
-          const pauseMsg = scheduleDeepSeekBusyCooldown(reason.slice(0, 90));
+          const pauseMsg = scheduleDeepSeekBusyCooldown(reason.slice(0, 90), `${effectiveObjective.slice(0, 200)} | Passo: ${stepDesc || ''}`);
           if (isStreamEarly) {
             stopKeepalive();
             res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: pauseMsg }, finish_reason: null }] })}\n\n`);
