@@ -44,6 +44,7 @@
     - **Orquestração:** `qwen2.5:1.5b` (`59.65 t/s`) -> `qwen2.5-coder:1.5b` -> `lfm2.5-thinking:1.2b`
   - `ollama-2060`: `qwen3.5:4b` -> `nemotron-3-nano:4b` (`79.18 t/s`)
 - **Encoding:** sempre gravar arquivos `.md`, `.html`, `.py`, `.json` em UTF-8 explícito no PowerShell (`-Encoding utf8`).
+- **Emoji para perguntas/confirmações:** sempre que precisar que o usuário responda ou confirme algo, use **`❓`** (nunca use `✅` em perguntas ou pendências; `✅` é exclusivo para tarefas concluídas).
 - **Protocolo Obrigatório de Backup Duplo + Reversão Fácil (`caiovioli/jarvis-preedit-backups`):** antes de editar/sobrescrever **qualquer** arquivo já existente (local ou via `ssh` na VPS), é **obrigatório** rodar primeiro `C:\ai-server\node24\node.exe C:\ai-server\scripts\preedit-backup.mjs local "<arquivo>"` (ou `vps "<arquivo_vps>"`), que salva o backup local (`.bak`), envia cópia para o repositório privado exclusivo `caiovioli/jarvis-preedit-backups` e **gera automaticamente um script de reversão pronta (`reverts/revert-<ts>-<nome>.ps1` e `reverts/revert-latest.ps1`)** para que a própria IA local reverta qualquer alteração em 1 linha (`pwsh -NoProfile -File ...\revert-latest.ps1`) sem precisar de IA complexa. **Exceção de segurança:** se o arquivo contiver credenciais (`.env`, `.key`, `.pem`, `rcon`, `password`, `token`, chaves privadas), o backup e o script de reversão ficam **somente locais** (`.jarvis-backups\reverts\`) e nunca vão ao GitHub.
 
 ## 4. Como Responder (Formato e Padrão 10/10)
