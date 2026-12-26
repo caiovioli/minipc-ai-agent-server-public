@@ -851,14 +851,14 @@ const server = http.createServer(async (req, res) => {
     };
 
     const cleanObjective = extractHumanObjective(lastUserRaw);
-    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas/i.test(lastUserRaw.slice(0, 800)) || cleanObjective.length < 2;
+    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
     const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
     const findLatestActiveRoadmap = () => {
       const plansDir = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans';
       if (!fs.existsSync(plansDir)) return null;
       try {
         const files = fs.readdirSync(plansDir)
-          .filter(f => f.endsWith('-roadmap.json') && !/^continue/i.test(f) && !/^tooling-/i.test(f))
+          .filter(f => f.endsWith('-roadmap.json') && !/^continue/i.test(f) && !/^tooling-/i.test(f) && !/^write-the-context-checkpoint/i.test(f))
           .map(f => {
             const p = path.join(plansDir, f);
             const st = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -868,7 +868,7 @@ const server = http.createServer(async (req, res) => {
             }
             return { file: p, mtime: fs.statSync(p).mtimeMs, state: st, slug: st?.convSlug || f.replace(/-roadmap\.json$/, '') };
           })
-          .filter(x => x.slug && !/^continue\b/i.test(x.slug) && !/^tooling-/i.test(x.slug))
+          .filter(x => x.slug && !/^continue\b/i.test(x.slug) && !/^tooling-/i.test(x.slug) && !/^write-the-context-checkpoint/i.test(x.slug))
           .sort((a, b) => b.mtime - a.mtime);
         const incomplete = files.find(x => !x.state?.auditDone || (Number(x.state?.currentStep || 1) < Number(x.state?.totalSteps || 1)));
         return incomplete || files[0] || null;
