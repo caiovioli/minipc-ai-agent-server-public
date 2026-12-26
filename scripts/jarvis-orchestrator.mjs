@@ -2222,6 +2222,22 @@ const server = http.createServer(async (req, res) => {
         const allowed = new Set((toolsList || []).map(t => t?.function?.name).filter(Boolean));
         if (!allowed.size) return null;
         let s = String(rawTxt || '').trim();
+        // Suporta formato XML (<function=exec><parameter=command>...</parameter></function>) emitido por Nemotron/Qwen
+        const xmlFn = s.match(/<function=([A-Za-z0-9_.-]+)>([\s\S]*?)<\/function>/i);
+        if (xmlFn) {
+          const fnName = xmlFn[1].trim();
+          if (fnName && !BLOCKED_LOOP_TOOLS.has(fnName) && allowed.has(fnName)) {
+            const argsObj = {};
+            for (const pm of xmlFn[2].matchAll(/<parameter=([A-Za-z0-9_.-]+)>([\s\S]*?)<\/parameter>/gi)) {
+              let v = pm[2].trim();
+              if (v === 'true') v = true;
+              else if (v === 'false') v = false;
+              else if (/^-?\d+(?:\.\d+)?$/.test(v) && v.length < 15) v = Number(v);
+              argsObj[pm[1].trim()] = v;
+            }
+            return { name: fnName, arguments: JSON.stringify(argsObj) };
+          }
+        }
         const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
         if (fence) s = fence[1].trim();
         if (!s.startsWith('{')) {
@@ -2512,7 +2528,7 @@ const server = http.createServer(async (req, res) => {
             }
           }
           if (stream && !flushedText && !sawToolCalls) {
-            if (textAcc.trim().length >= 16 && !/^\s*(?:\{|```)/.test(textAcc)) {
+            if (textAcc.trim().length >= 16 && !/^\s*(?:\{|```|<function=|<tool_call>)/i.test(textAcc) && !/<function=/i.test(textAcc)) {
               flushPending();
               res.write(Buffer.from(value));
             } else {
