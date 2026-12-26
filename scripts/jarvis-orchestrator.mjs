@@ -1337,7 +1337,7 @@ const server = http.createServer(async (req, res) => {
     };
 
     let cleanObjective = extractHumanObjective(lastUserRaw);
-    const goalCmdMatch = !isLiveVoice && lastMsg?.role === 'user' ? cleanObjective.match(/^\/goal(?:\s+([\s\S]+))?$/i) : null;
+    const goalCmdMatch = !isLiveVoice && lastMsg?.role === 'user' ? cleanObjective.match(/^\/(?:goal|meta|jgoal)(?:\s+([\s\S]+))?$/i) : null;
     if (goalCmdMatch) {
       let arg = String(goalCmdMatch[1] || '').trim();
       let setInf = null;
