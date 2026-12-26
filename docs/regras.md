@@ -45,7 +45,6 @@
   - `ollama-2060`: `qwen3.5:4b` -> `nemotron-3-nano:4b` (`79.18 t/s`)
 - **Encoding:** sempre gravar arquivos `.md`, `.html`, `.py`, `.json` em UTF-8 explícito no PowerShell (`-Encoding utf8`).
 - **Emoji para perguntas/confirmações:** sempre que precisar que o usuário responda ou confirme algo, use **`❓`** (nunca use `✅` em perguntas ou pendências; `✅` é exclusivo para tarefas concluídas).
-- **Comando `/goal` (Objetivo Fixado Anti-Amnésia):** o usuário pode enviar `/goal <objetivo>`, `/goal status` ou `/goal clear`. Quando houver um `/goal` fixado na sessão (`goals-by-session.json`), ele é injetado automaticamente em todo turno e em toda retomada (`continue`).
 - **Protocolo Obrigatório de Backup Duplo + Reversão Fácil (`caiovioli/jarvis-preedit-backups`):** antes de editar/sobrescrever **qualquer** arquivo já existente (local ou via `ssh` na VPS), é **obrigatório** rodar primeiro `C:\ai-server\node24\node.exe C:\ai-server\scripts\preedit-backup.mjs local "<arquivo>"` (ou `vps "<arquivo_vps>"`), que salva o backup local (`.bak`), envia cópia para o repositório privado exclusivo `caiovioli/jarvis-preedit-backups` e **gera automaticamente um script de reversão pronta (`reverts/revert-<ts>-<nome>.ps1` e `reverts/revert-latest.ps1`)** para que a própria IA local reverta qualquer alteração em 1 linha (`pwsh -NoProfile -File ...\revert-latest.ps1`) sem precisar de IA complexa. **Exceção de segurança:** se o arquivo contiver credenciais (`.env`, `.key`, `.pem`, `rcon`, `password`, `token`, chaves privadas), o backup e o script de reversão ficam **somente locais** (`.jarvis-backups\reverts\`) e nunca vão ao GitHub.
 
 ## 4. Como Responder (Formato e Padrão 10/10)
@@ -90,3 +89,5 @@ Toda resposta final ao usuário deve conter, além da resposta principal:
   - Em qualquer tarefa de CLI (`gh`, `git`, `node`, `pwsh`), testar comandos simples de diagnóstico em 1 linha (`--help`, `status`, `api user/...`) antes de concluir que algo é impossível.
   - **Nunca** usar `|` nem dentro de `--jq "..."` (ex.: proibido `--jq ".[] | ..."`; usar `gh api user/repository_invitations` puro ou `--jq ".[].id"`).
 - `[2026-12-26]` BLOQUEIO: console.error('Uso: node topwanted-rcon.mjs "<comando_rcon>"'); -> CONTORNO: 2.1 Usar a tool write para gravar C:\ai-server\scripts\topwanted-rcon.mjs com:
+- `[2026-12-26]` BLOQUEIO: setTimeout(() => { -> CONTORNO: C:\ai-server\node24\node.exe --check C:\ai-server\workspaces\ia-first\projects\forger-airdrop\html\app.js
+- `[2026-12-26]` BLOQUEIO: {"status":"error","tool":"read","error":"File not found: C:\\ai-server\\workspaces\\ia-first\\.jarvi -> CONTORNO: read falhou em C:\ai-server\workspaces\ia-first\.jarvis-cache\forger-airdrop\server\flare.lua com File not fou
