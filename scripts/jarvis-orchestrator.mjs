@@ -48,6 +48,38 @@ try {
   if (fs.existsSync(REFINEMENT_FILE)) refinementsBySession = JSON.parse(fs.readFileSync(REFINEMENT_FILE, 'utf8')) || {};
 } catch {}
 const pendingRefinementsBySlug = new Map();
+const GOALS_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\goals-by-session.json';
+let goalsBySession = {};
+try {
+  if (fs.existsSync(GOALS_FILE)) goalsBySession = JSON.parse(fs.readFileSync(GOALS_FILE, 'utf8')) || {};
+} catch {}
+const saveGoalsStore = () => {
+  try {
+    const dir = path.dirname(GOALS_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(GOALS_FILE, JSON.stringify(goalsBySession, null, 2), 'utf8');
+  } catch {}
+};
+const getSessionGoal = (sk) => {
+  const k = String(sk || '').trim();
+  const nid = normalizeSessionId(k);
+  return goalsBySession[k]?.goal || (nid && goalsBySession[nid]?.goal) || '';
+};
+const setSessionGoal = (sk, goalTxt) => {
+  const k = String(sk || '').trim() || 'default';
+  const nid = normalizeSessionId(k);
+  const entry = { sessionKey: k, goal: String(goalTxt || '').trim(), updatedAt: new Date().toISOString() };
+  goalsBySession[k] = entry;
+  if (nid) goalsBySession[nid] = entry;
+  saveGoalsStore();
+};
+const clearSessionGoal = (sk) => {
+  const k = String(sk || '').trim() || 'default';
+  const nid = normalizeSessionId(k);
+  delete goalsBySession[k];
+  if (nid) delete goalsBySession[nid];
+  saveGoalsStore();
+};
 
 const normalizeSessionId = (sk) => {
   const s = String(sk || '').trim();
@@ -1279,6 +1311,33 @@ const server = http.createServer(async (req, res) => {
     };
 
     const cleanObjective = extractHumanObjective(lastUserRaw);
+    const goalCmdMatch = !isLiveVoice && lastMsg?.role === 'user' ? cleanObjective.match(/^\/goal(?:\s+([\s\S]+))?$/i) : null;
+    if (goalCmdMatch) {
+      const arg = String(goalCmdMatch[1] || '').trim();
+      let replyTxt = '';
+      if (!arg || /^status$/i.test(arg)) {
+        const cur = getSessionGoal(activeSessionKey);
+        replyTxt = cur
+          ? `🎯 **Objetivo atual fixado (\`/goal\`):**\n> ${cur}\n\nPara alterar, envie \`/goal <novo objetivo>\`. Para remover, envie \`/goal clear\`.`
+          : `ℹ️ Nenhum objetivo fixado nesta conversa ainda. Envie \`/goal <objetivo>\` para gravá-lo permanentemente contra compactações.`;
+      } else if (/^(?:clear|off|reset|limpar|remover)$/i.test(arg)) {
+        clearSessionGoal(activeSessionKey);
+        replyTxt = `🟢 **Objetivo fixado (\`/goal\`) removido desta conversa.**`;
+      } else {
+        setSessionGoal(activeSessionKey, arg);
+        replyTxt = `🎯 **Objetivo fixado (\`/goal\`):**\n> ${arg}\n\nEsse objetivo ficará gravado automaticamente em todas as próximas mensagens, compactações e retomadas (\`continue\`) desta conversa.`;
+      }
+      if (stream) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { role: 'assistant', content: replyTxt }, finish_reason: null }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        return res.end();
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: replyTxt }, finish_reason: 'stop' }] }));
+    }
+    const pinnedGoal = getSessionGoal(activeSessionKey);
     const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:|openclaw exec completion|exec completed/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
     const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
     const wantsImmediateExec = (txt) => /\b(?:executar\s+de\s+imediato|execute\s+de\s+imediato|executa\s+de\s+imediato|rodar\s+de\s+imediato|roda\s+de\s+imediato|executar\s+direto|executa\s+direto|pode\s+executar\s+(?:direto|agora|ja|já)|sem\s+confirmar|n[aã]o\s+precisa\s+confirmar|fa[cç]a\s+direto|j[aá]\s+executa|execute\s+immediately|run\s+immediately)\b/i.test(String(txt || ''));
@@ -1409,7 +1468,9 @@ const server = http.createServer(async (req, res) => {
       ? String(awaitingFast.state.objective)
       : (anyActiveFastOnContinue?.state?.objective
           ? String(anyActiveFastOnContinue.state.objective)
-          : (resumedRoadmap?.state?.objective ? String(resumedRoadmap.state.objective) : cleanObjective));
+          : (resumedRoadmap?.state?.objective
+              ? String(resumedRoadmap.state.objective)
+              : ((pinnedGoal && (isContinuePrompt(cleanObjective) || cleanObjective.length < 24)) ? pinnedGoal : cleanObjective)));
     let deepseekNotice = '';
     let realPipelineLines = [];
     let realDownloadLinks = [];
@@ -2244,10 +2305,13 @@ const server = http.createServer(async (req, res) => {
             ].join(' ')
       };
       const activeRefs = pendingRefinementsBySlug.get(convSlug) || [];
+      const goalSystemMsg = pinnedGoal
+        ? [{ role: 'system', content: `🎯 [OBJETIVO FIXADO DA CONVERSA (/goal) - NUNCA ESQUECER]: ${redactSecrets(pinnedGoal)}` }]
+        : [];
       const refSystemMsg = activeRefs.length
         ? [{ role: 'system', content: `[PREFERENCIAS DO USUARIO (MODAL SOCRATICO - APLICAR IMEDIATAMENTE)]:\n${activeRefs.join('\n')}` }]
         : [];
-      const extraMsgs = deepseekNotice ? [gateMsg, ...refSystemMsg, { role: 'system', content: deepseekNotice }] : [gateMsg, ...refSystemMsg];
+      const extraMsgs = deepseekNotice ? [gateMsg, ...goalSystemMsg, ...refSystemMsg, { role: 'system', content: deepseekNotice }] : [gateMsg, ...goalSystemMsg, ...refSystemMsg];
       const gatedBody = { ...body, messages: [...extraMsgs, ...msgs] };
       const BLOCKED_LOOP_TOOLS = new Set(['sessions_yield', 'tool_search', 'tool_describe', 'session_project', 'memory_search', 'ask_user', 'dashboard', 'portal', 'presence', 'screen']);
       const rawTools = Array.isArray(body.tools) ? body.tools : [];
