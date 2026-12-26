@@ -1189,10 +1189,17 @@ const server = http.createServer(async (req, res) => {
     const outModelId = isLiveVoice ? 'jarvis/live' : (isRobustMode ? 'jarvis/robust' : 'jarvis/fast');
     const msgs = Array.isArray(body.messages) ? body.messages : [];
     const lastMsg = msgs[msgs.length - 1];
-    const lastUser = [...msgs].reverse().find(m => m && m.role === 'user');
     const unwrapContentText = (c) => Array.isArray(c)
       ? c.map(p => (typeof p === 'string' ? p : (p?.type === 'text' && typeof p.text === 'string' ? p.text : ''))).filter(Boolean).join('\n')
       : (typeof c === 'string' ? c : JSON.stringify(c || ''));
+    const isPureRuntimeWrapper = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return true;
+      if (/^(?:OpenClaw runtime context:|For this turn only|This turn only:|Write the context checkpoint|Pre-compaction memory flush)/i.test(s) && !/Conversation info:\s*⟦openclaw:ctx⟧/i.test(s)) return true;
+      return false;
+    };
+    const lastUser = [...msgs].reverse().find(m => m && m.role === 'user' && !isPureRuntimeWrapper(unwrapContentText(m.content)))
+      || [...msgs].reverse().find(m => m && m.role === 'user');
     const lastUserRaw = String(unwrapContentText(lastUser?.content)).trim();
 
     const HANDOFFS_DIR = 'C:\\ai-server\\logs\\handoffs';
@@ -2371,6 +2378,23 @@ const server = http.createServer(async (req, res) => {
         const allowed = new Set((toolsList || []).map(t => t?.function?.name).filter(Boolean));
         if (!allowed.size) return null;
         let s = String(rawTxt || '').trim();
+        // Suporta formato Liquid LFM (<|tool_call_start|>[exec(command="...")]<|tool_call_end|>)
+        const lfmTc = s.match(/<\|tool_call_start\|>\s*\[?\s*([A-Za-z0-9_.-]+)\s*\(([\s\S]*?)\)\s*\]?\s*(?:<\|tool_call_end\|>|$)/i);
+        if (lfmTc) {
+          const fnName = lfmTc[1].trim();
+          if (fnName && !BLOCKED_LOOP_TOOLS.has(fnName) && allowed.has(fnName)) {
+            const argsObj = {};
+            for (const kv of lfmTc[2].matchAll(/([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(true|false|-?\d+(?:\.\d+)?))/g)) {
+              const k = kv[1].trim();
+              let v = kv[2] ?? kv[3] ?? kv[4] ?? '';
+              if (v === 'true') v = true;
+              else if (v === 'false') v = false;
+              else if (/^-?\d+(?:\.\d+)?$/.test(v) && v.length < 15) v = Number(v);
+              argsObj[k] = v;
+            }
+            return { name: fnName, arguments: JSON.stringify(argsObj) };
+          }
+        }
         // Suporta formato XML (<function=exec><parameter=command>...</parameter></function>) emitido por Nemotron/Qwen
         const xmlFn = s.match(/<function=([A-Za-z0-9_.-]+)>([\s\S]*?)<\/function>/i);
         if (xmlFn) {
@@ -2719,7 +2743,7 @@ const server = http.createServer(async (req, res) => {
             }
           }
           if (stream && !flushedText && !sawToolCalls) {
-            if (textAcc.trim().length >= 16 && !/^\s*(?:\{|```|<function=|<tool_call>)/i.test(textAcc) && !/<function=/i.test(textAcc)) {
+            if (textAcc.trim().length >= 16 && !/^\s*(?:\{|```|<function=|<tool_call>|<\|tool_call_start\|>)/i.test(textAcc) && !/<function=|<\|tool_call_start\|>/i.test(textAcc)) {
               flushPending();
               res.write(Buffer.from(value));
             } else {
