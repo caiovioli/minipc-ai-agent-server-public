@@ -1487,6 +1487,95 @@ loadInitial().then(connectSSE);
       return s;
     };
 
+    const CONSENSUS_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\consensus-score.json';
+    const recordConsensusScore = (actor, verdict, note = '') => {
+      try {
+        const dir = path.dirname(CONSENSUS_FILE);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        const cur = fs.existsSync(CONSENSUS_FILE) ? JSON.parse(fs.readFileSync(CONSENSUS_FILE, 'utf8')) : { scores: {}, recent: [] };
+        if (!cur.scores[actor]) cur.scores[actor] = { aligned: 0, diverged: 0 };
+        if (verdict === 'aligned') cur.scores[actor].aligned++;
+        else cur.scores[actor].diverged++;
+        cur.recent = [{ ts: new Date().toISOString(), actor, verdict, note: String(note || '').slice(0, 180) }, ...(cur.recent || [])].slice(0, 40);
+        fs.writeFileSync(CONSENSUS_FILE, JSON.stringify(cur, null, 2), 'utf8');
+      } catch {}
+    };
+
+    const verifyDeepSeekAgainstFacts = (dsText, slug) => {
+      const divergences = [];
+      const facts = [];
+      const txt = String(dsText || '');
+      try {
+        const revPath = 'C:\\ai-server\\workspaces\\ia-first\\projects\\jarvis-preedit-backups\\reverts\\revert-latest.ps1';
+        const hasRevert = fs.existsSync(revPath);
+        if (hasRevert) facts.push('Backup/reversao pronta em revert-latest.ps1: SIM');
+        if (/backup\s+n[aã]o\s+(?:foi\s+)?feito|sem\s+backup|falta\s+(?:fazer\s+)?backup/i.test(txt) && hasRevert) {
+          divergences.push('DeepSeek citou falta de backup, mas revert-latest.ps1 JA EXISTE no disco.');
+        }
+        const cacheDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-cache', String(slug || ''));
+        if (fs.existsSync(cacheDir)) {
+          const cached = fs.readdirSync(cacheDir).slice(0, 8);
+          if (cached.length) facts.push(`Arquivos em .jarvis-cache/${slug}: ${cached.join(', ')}`);
+        }
+        const recentOkTools = db.prepare("SELECT title FROM jarvis_live_steps WHERE conv_slug=? AND kind='tool' AND status='ok' ORDER BY id DESC LIMIT 5").all(String(slug || ''));
+        if (recentOkTools.length) {
+          facts.push(`Tools ja executadas com sucesso: ${recentOkTools.map(r => r.title).join(' | ').slice(0, 260)}`);
+        }
+        const paths = txt.match(/C:\\ai-server\\[A-Za-z0-9_.\-\\]+/g) || [];
+        for (const p of [...new Set(paths)].slice(0, 8)) {
+          if (/secrets|\.env/i.test(p)) continue;
+          const exists = fs.existsSync(p);
+          facts.push(`${p}: ${exists ? 'EXISTE' : 'NAO_EXISTE'}`);
+          if (!exists && /j[aá]\s+existe|criado|presente/i.test(txt)) {
+            divergences.push(`Caminho ${p} citado como existente NAO existe no disco.`);
+          }
+        }
+      } catch {}
+      if (divergences.length) {
+        recordConsensusScore('deepseek', 'diverged', divergences[0]);
+        recordLiveStep(activeSessionKey, slug, 'fact-check', 'FactChecker', `Divergencia factual (${divergences.length})`, divergences.join(' | '), 0, 'err');
+      } else {
+        recordConsensusScore('deepseek', 'aligned', 'Sem divergencias factuais locais');
+        recordLiveStep(activeSessionKey, slug, 'fact-check', 'FactChecker', 'Checagem factual local OK', facts.slice(0, 3).join(' | '), 0, 'ok');
+      }
+      return {
+        divergences,
+        facts,
+        summary: [
+          facts.length ? `[FATOS REAIS LOCAIS]: ${facts.join(' ; ')}` : '',
+          divergences.length ? `[DIVERGENCIAS DETECTADAS CONTRA O DISCO - CORRIGIR]: ${divergences.join(' | ')}` : ''
+        ].filter(Boolean).join('\n')
+      };
+    };
+
+    const runAvellChallenger = async (dsText, factSummary, objText, slug) => {
+      try {
+        const prompt = [
+          'Voce e o Verificador Local (Avell). Compare a proposta do DeepSeek com os FATOS REAIS DO DISCO.',
+          `Objetivo: ${redactSecrets(String(objText || '').slice(0, 200))}`,
+          factSummary || '(sem fatos extras)',
+          `Resumo DeepSeek: ${redactSecrets(String(dsText || '').slice(0, 1200))}`,
+          'Responda em no maximo 3 linhas curtas: (1) CONCORDA ou DIVERGE? (2) Se DIVERGE, qual fato real contradiz? (3) Melhor ajuste imediato.'
+        ].join('\n');
+        const t0 = Date.now();
+        const r = await fetch('http://127.0.0.1:11435/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'qwen2.5:1.5b', stream: false, keep_alive: 0, max_tokens: 220, messages: [{ role: 'user', content: prompt }] }),
+          signal: AbortSignal.timeout(12000)
+        });
+        if (!r.ok) return '';
+        const j = await r.json().catch(() => null);
+        const ans = fixMojibake(String(j?.choices?.[0]?.message?.content || '').trim());
+        if (ans) {
+          const isDiv = /\bDIVERGE\b/i.test(ans);
+          recordConsensusScore('avell-challenger', isDiv ? 'diverged' : 'aligned', ans.slice(0, 140));
+          recordLiveStep(activeSessionKey, slug, 'consensus', 'Avell-Challenger', isDiv ? 'Avell apontou divergencia' : 'Avell concordou com plano', ans.slice(0, 260), Date.now() - t0, isDiv ? 'err' : 'ok');
+        }
+        return ans;
+      } catch { return ''; }
+    };
+
     // Strip OpenClaw runtime/metadata wrappers to extract the real human prompt
     const extractHumanObjective = (txt) => {
       let s = fixMojibake(String(txt || ''));
@@ -2127,10 +2216,14 @@ loadInitial().then(connectSSE);
               retryNudged: false
             });
             const ghNote = [ghRes.repoPushed ? `repo ${ghRes.repoPushed}` : '', ghRes.docPushed ? ghRes.docPushed : ''].filter(Boolean).join(' | ') || 'checkpoint local salvo';
+            const fc1 = verifyDeepSeekAgainstFacts(dsPlan, convSlug);
+            const avChal1 = await runAvellChallenger(dsPlan, fc1.summary, effectiveObjective, convSlug);
             emitProgress(`🟢 **JARVIS-FAST (Etapa 1/2): Roadmap pronto e GitHub atualizado** (${dsSec}s) | ⏸️ Aguardando confirmação do usuário...\n`);
             deepseekNotice = [
               `[JARVIS-FAST — ETAPA 1/2 | ROADMAP PARA CONFIRMACAO (${dsSec}s)]: ${roadmapMdPath}`,
               `[GITHUB CHECKPOINT ETAPA 1]: ${ghNote}`,
+              ...(fc1.summary ? [fc1.summary] : []),
+              ...(avChal1 ? [`[CONSENSO AVELL-CHALLENGER]: ${avChal1}`] : []),
               '',
               dsPlan.slice(0, 7000),
               '',
@@ -2194,7 +2287,9 @@ loadInitial().then(connectSSE);
               hadToolExec: false,
               retryNudged: false
             });
-            deepseekNotice = `[JARVIS-FAST | EXECUCAO IMEDIATA (${dsSec}s)]: ${planPath}\n\n${dsPlan.slice(0, 16000)}\n\nMODO JARVIS-FAST: Execute diretamente na sequencia com write/edit/exec simples. Ao concluir, faremos automaticamente o GitHub e a auditoria no DeepSeek.`;
+            const fcImm = verifyDeepSeekAgainstFacts(dsPlan, convSlug);
+            const avChalImm = await runAvellChallenger(dsPlan, fcImm.summary, effectiveObjective, convSlug);
+            deepseekNotice = `[JARVIS-FAST | EXECUCAO IMEDIATA (${dsSec}s)]: ${planPath}\n${fcImm.summary ? fcImm.summary + '\n' : ''}${avChalImm ? '[CONSENSO AVELL-CHALLENGER]: ' + avChalImm + '\n' : ''}\n${dsPlan.slice(0, 15000)}\n\nMODO JARVIS-FAST: Execute diretamente na sequencia com write/edit/exec simples. Ao concluir, faremos automaticamente o GitHub e a auditoria no DeepSeek.`;
           }
         } else {
         if (resumedRoadmap?.state && !resumedRoadmap.state.auditDone && Array.isArray(resumedRoadmap.state.steps) && resumedRoadmap.state.steps.length > 0) {
@@ -2286,10 +2381,12 @@ loadInitial().then(connectSSE);
         ];
         const pipelineChecklist = realPipelineLines.join('\n');
         if (dsPlan) {
+          const fcRob = verifyDeepSeekAgainstFacts(dsPlan, convSlug);
           deepseekNotice = [
             `[REGRAS]: ${REGRAS_PATH}`,
             `[HANDOFF SALVO]: ${handoffPath}`,
             `[PLANO/RACIOCINIO DEEPSEEK SALVO]: ${planPath} (copia no workspace: ${workspacePlanPath})`,
+            ...(fcRob.summary ? [fcRob.summary] : []),
             ...(downloadedFiles.length ? [`[ARQUIVOS BAIXADOS DO DEEPSEEK]: ${downloadedFiles.join(', ')}`] : []),
             ...(dlLinks.length ? [`[LINKS DE DOWNLOAD NA CONVERSA]: ${dlLinks.join(' | ')}`] : []),
             '',
