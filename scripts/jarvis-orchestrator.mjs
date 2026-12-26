@@ -1903,7 +1903,7 @@ const server = http.createServer(async (req, res) => {
         let stepDesc = effectiveObjective;
 
         if (isFastMode) {
-          const needsFileDiscovery = fastStage === 'awaiting_confirmation' && projectFiles.length === 0 && /vps|forger-airdrop|airdrop|topwanted|resources|server|ssh|rcon|arquivo|script|repo|investigar|corrigir|bug|editar|alterar|criar/i.test(effectiveObjective);
+          const needsFileDiscovery = (fastStage === 'awaiting_confirmation' || (isInfiniteGoal && !executingFast && !preparingFast)) && projectFiles.length === 0 && /vps|forger-airdrop|airdrop|topwanted|resources|server|ssh|rcon|arquivo|script|repo|investigar|corrigir|bug|editar|alterar|criar/i.test(effectiveObjective);
           if (needsFileDiscovery) {
             const cacheDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-cache', convSlug);
             if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
@@ -2374,6 +2374,7 @@ const server = http.createServer(async (req, res) => {
         ? []
         : (hasCoreExecTools ? rawTools.filter(t => !BLOCKED_LOOP_TOOLS.has(t?.function?.name)) : rawTools);
       if (!filteredTools.length) { delete gatedBody.tools; delete gatedBody.tool_choice; }
+      else if (gatedBody.tool_choice === 'none') { gatedBody.tool_choice = 'auto'; }
       const tryParseTextToolCall = (rawTxt, toolsList) => {
         const allowed = new Set((toolsList || []).map(t => t?.function?.name).filter(Boolean));
         if (!allowed.size) return null;
