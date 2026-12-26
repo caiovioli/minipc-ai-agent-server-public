@@ -90,7 +90,10 @@ async function inspectAndRecoverPage(page) {
   if (/conversation.*(long|limit)|reach(ed)?.*limit|too many messages/i.test(bodyText)) {
     return 'hit_limit';
   }
-  if (/failed to load(?:\s+this)?\s+message|falha ao carregar(?:\s+esta)?\s+mensagem|server is busy|network error|something went wrong|ocorreu um erro/i.test(bodyText)) {
+  if (/server is busy|servidor ocupado|please try again later/i.test(bodyText)) {
+    return 'server_busy';
+  }
+  if (/failed to load(?:\s+this)?\s+message|falha ao carregar(?:\s+esta)?\s+mensagem|network error|something went wrong|ocorreu um erro/i.test(bodyText)) {
     return 'transient_error';
   }
   return 'none';
@@ -268,6 +271,10 @@ try {
         }
         await page.waitForTimeout(1500);
         continue;
+      }
+      if (recovery === 'server_busy') {
+        console.error('DEEPSEEK_SERVER_BUSY: DeepSeek Web retornou "server is busy".');
+        process.exit(3);
       }
       if (recovery === 'hit_limit' || recovery === 'transient_error') {
         if (lastAllText && lastAllText.length > bestPartialText.length) bestPartialText = lastAllText;

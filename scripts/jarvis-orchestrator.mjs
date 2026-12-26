@@ -34,6 +34,9 @@ const GATEWAY_PW = loadEnvVar('OPENCLAW_GATEWAY_PASSWORD');
 let lastActiveConvSlug = 'conversa-jarvis';
 let lastActiveSessionKey = '';
 let lastAvellModelLoaded = '';
+let deepseekBusyUntil = 0;
+let deepseekBusyTimer = null;
+let forceDeepSeekNewChatNext = false;
 const hermesFailoverCache = new Map();
 const hermesInFlightBySlug = new Map();
 const REFINEMENT_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\latest-refinement.json';
@@ -1503,6 +1506,47 @@ const server = http.createServer(async (req, res) => {
       } catch {}
     };
 
+    const scheduleDeepSeekBusyCooldown = (reasonTxt) => {
+      const waitMs = 10 * 60 * 1000;
+      deepseekBusyUntil = Date.now() + waitMs;
+      forceDeepSeekNewChatNext = true;
+      const resumeAt = new Date(deepseekBusyUntil).toLocaleTimeString('pt-BR', { hour12: false });
+      const msg = `⏸️ **DeepSeek Web em "Server Busy"** (${reasonTxt}). Poupando recursos (nuvem/GPU em espera) por **10 minutos**; retomada automática agendada para **${resumeAt}** em nova conversa (\`--new\`).`;
+      logEvent('', '', 'warn', msg);
+      injectUiStatus(msg);
+      if (!deepseekBusyTimer && activeSessionKey) {
+        const sk = activeSessionKey;
+        deepseekBusyTimer = setTimeout(() => {
+          deepseekBusyTimer = null;
+          deepseekBusyUntil = 0;
+          forceDeepSeekNewChatNext = true;
+          try {
+            execFile('C:\\ai-server\\node24\\node.exe', [
+              'C:\\ai-server\\openclaw\\node_modules\\openclaw\\openclaw.mjs',
+              'gateway', 'call', 'chat.send', '--params',
+              JSON.stringify({ sessionKey: sk, message: 'continue até o final', idempotencyKey: `ds-busy-resume-${Date.now()}` }),
+              '--timeout', '10000'
+            ], { timeout: 12000 }, () => {});
+          } catch {}
+        }, waitMs);
+      }
+      return msg;
+    };
+
+    if (Date.now() < deepseekBusyUntil && !isLiveVoice && !isInternalUtility) {
+      const remMin = Math.max(1, Math.ceil((deepseekBusyUntil - Date.now()) / 60000));
+      const waitMsg = `⏸️ **DeepSeek Web ainda em cooldown de "Server Busy"** (restam ~**${remMin} min** para retomar em nova conversa \`--new\`). Poupando recursos até lá.`;
+      if (isStreamEarly) {
+        stopKeepalive();
+        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: waitMsg }, finish_reason: null }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        return res.end();
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: waitMsg }, finish_reason: 'stop' }] }));
+    }
+
     // 1. New human request -> synthesize full conversation handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2) {
       emitProgress(`🟡 **Etapa 1** — ${resumedRoadmap ? `Retomando tarefa ativa (\`${resumedRoadmap.slug}\`)...` : 'Interpretando contexto, skills e gerando handoff...'}\n`);
@@ -1634,6 +1678,10 @@ const server = http.createServer(async (req, res) => {
 
         // Fase B (Passo activeStep/N): continua no chat DeepSeek pedindo somente os comandos/edicoes do passo atual
         const dsArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--download-dir', dlDir];
+        if (forceDeepSeekNewChatNext) {
+          dsArgs.push('--new');
+          forceDeepSeekNewChatNext = false;
+        }
         if (resumedRoadmap) {
           if (fs.existsSync(REGRAS_PATH)) dsArgs.push('--file', REGRAS_PATH);
           dsArgs.push('--file', handoffPath);
@@ -1699,6 +1747,18 @@ const server = http.createServer(async (req, res) => {
         const reason = String(dsErr?.stderr || dsErr?.message || dsErr).replace(/\s+/g, ' ').trim().slice(0, 220);
         fs.writeFileSync(planPath, `# Erro DeepSeek — ${new Date().toISOString()}\n\n- **Handoff:** \`${handoffPath}\`\n- **Erro:** ${reason}\n`, 'utf8');
         logEvent('', '', 'warn', `[DEEPSEEK_WEB_ERROR] ${reason}`);
+        if (/DEEPSEEK_SERVER_BUSY|server is busy|servidor ocupado/i.test(reason)) {
+          const pauseMsg = scheduleDeepSeekBusyCooldown(reason.slice(0, 90));
+          if (isStreamEarly) {
+            stopKeepalive();
+            res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: pauseMsg }, finish_reason: null }] })}\n\n`);
+            res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+            res.write('data: [DONE]\n\n');
+            return res.end();
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: pauseMsg }, finish_reason: 'stop' }] }));
+        }
         deepseekNotice = `[AVISO DEEPSEEK]: A consulta automatica ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. NAO pare por isso: siga ${REGRAS_PATH}, avance o desenvolvimento por etapas concretas, faca QA tecnico + revisao final no DeepSeek antes de entregar, publique no GitHub e reporte o aviso ao final.`;
       }
     }
