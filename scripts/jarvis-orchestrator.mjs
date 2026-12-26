@@ -35,6 +35,7 @@ let lastActiveConvSlug = 'conversa-jarvis';
 let lastActiveSessionKey = '';
 let lastAvellModelLoaded = '';
 const hermesFailoverCache = new Map();
+const hermesInFlightBySlug = new Map();
 const REFINEMENT_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\latest-refinement.json';
 let currentRefinement = null;
 try {
@@ -1312,6 +1313,24 @@ const server = http.createServer(async (req, res) => {
       return { text: '', modelUsed: `heuristico-local${hermesNote}`, durationSec: ((Date.now() - synthStarted) / 1000).toFixed(1) };
     };
 
+    const prewarmHermesDuringDeepSeek = (slug) => {
+      try {
+        const nonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
+        if (nonSys.length <= 3) return;
+        const cached = hermesFailoverCache.get(slug);
+        if (cached && (nonSys.length - cached.msgCount) < 6) return;
+        if (hermesInFlightBySlug.has(slug)) return;
+        const p = (async () => {
+          const hm = await compactWithHermes(nonSys, 'failover GPU 16k (paralelo)');
+          if (hm && hm.length > 0) {
+            hermesFailoverCache.set(slug, { msgCount: nonSys.length, msgs: hm });
+          }
+          return hm;
+        })().finally(() => { hermesInFlightBySlug.delete(slug); });
+        hermesInFlightBySlug.set(slug, p);
+      } catch {}
+    };
+
     // 1. New human request -> synthesize full conversation handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2) {
       emitProgress(`🟡 **Etapa 1** — ${resumedRoadmap ? `Retomando tarefa ativa (\`${resumedRoadmap.slug}\`)...` : 'Interpretando contexto, skills e gerando handoff...'}\n`);
@@ -1397,6 +1416,7 @@ const server = http.createServer(async (req, res) => {
       };
 
       try {
+        prewarmHermesDuringDeepSeek(convSlug);
         let rmSec = '0.0';
         let rmSteps = [];
         let totalSteps = 1;
@@ -1559,6 +1579,7 @@ const server = http.createServer(async (req, res) => {
           const recArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
           if (fs.existsSync(REGRAS_PATH)) recArgs.push('--file', REGRAS_PATH);
           recArgs.push('--file', execLogPath, `Objetivo: ${effectiveObjective.slice(0, 500)}. O passo anterior falhou conforme o log .md anexado. Siga regras.md e forneca os novos passos para corrigir e concluir.`);
+          prewarmHermesDuringDeepSeek(convSlug);
           const { stdout: recOut } = await execFileAsync(
             'C:\\ai-server\\node24\\node.exe',
             recArgs,
@@ -1647,6 +1668,7 @@ const server = http.createServer(async (req, res) => {
               for (const ef of attachedEdited) stepArgs.push('--file', ef);
               stepArgs.push(`Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Passo ${st.currentStep}/${st.totalSteps} concluido (checkpoint salvo no GitHub). Anexados: log PS/tool (${path.basename(execLogPath)}) e arquivos atuais (${attachedEdited.map(x => path.basename(x)).join(', ') || 'nenhum'}). Para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}", priorize QUALIDADE MAXIMA (10/10), codigo limpo sem redundancias, linguagem simples, ilustracoes SVG no lugar de emojis e fonte Manrope como padrao; forneca o codigo completo/cirurgico para write/edit (comandos exec sempre em 1 linha sem $VAR/if/loops/heredoc).`);
               const tSt0 = Date.now();
+              prewarmHermesDuringDeepSeek(convSlug);
               const { stdout: stOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }));
               const stSec = ((Date.now() - tSt0) / 1000).toFixed(1);
               emitProgress(`🟢 **Passo ${nextStep}/${st.totalSteps} recebido do DeepSeek** (${stSec}s) | 🟡 Executando...\n`);
@@ -1992,7 +2014,7 @@ const server = http.createServer(async (req, res) => {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
             body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
-            signal: AbortSignal.timeout(65000)
+            signal: AbortSignal.timeout(25000)
           }));
           if (fRes.ok) {
             return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
@@ -2008,6 +2030,9 @@ const server = http.createServer(async (req, res) => {
         const hCached = hermesFailoverCache.get(convSlug);
         if (hCached && (allNonSys.length - hCached.msgCount) < 6 && Array.isArray(hCached.msgs)) {
           nonSysMsgs = [...hCached.msgs.slice(-3), ...allNonSys.slice(-2)].slice(-4);
+        } else if (hermesInFlightBySlug.has(convSlug)) {
+          const hm = await withLiveHeartbeat('Aguardando Hermes paralelo concluir', () => hermesInFlightBySlug.get(convSlug));
+          if (hm && hm.length > 0) nonSysMsgs = hm.slice(-4);
         } else {
           const hermesMsgs = await withLiveHeartbeat(`Hermes ContextCompressor (${allNonSys.length} msgs)`, () => compactWithHermes(allNonSys, 'failover GPU 16k'));
           if (hermesMsgs && hermesMsgs.length > 0) {
