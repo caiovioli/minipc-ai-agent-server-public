@@ -33,6 +33,130 @@ const FREELM_KEY = loadEnvVar('FREELM_SERVER_KEY');
 const GATEWAY_PW = loadEnvVar('OPENCLAW_GATEWAY_PASSWORD');
 let lastActiveConvSlug = 'conversa-jarvis';
 let lastActiveSessionKey = '';
+const REFINEMENT_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\latest-refinement.json';
+let currentRefinement = null;
+try {
+  if (fs.existsSync(REFINEMENT_FILE)) currentRefinement = JSON.parse(fs.readFileSync(REFINEMENT_FILE, 'utf8'));
+} catch {}
+const pendingRefinementsBySlug = new Map();
+
+function saveRefinementState(st) {
+  currentRefinement = st;
+  try {
+    const dir = path.dirname(REFINEMENT_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(REFINEMENT_FILE, JSON.stringify(st, null, 2), 'utf8');
+  } catch {}
+}
+
+function buildFallbackSocraticQuestions(objective) {
+  const isWeb = /html|landing|pagina|site|web|design|ui|ux|espanhol|ingles/i.test(objective);
+  if (isWeb) {
+    return [
+      {
+        qid: 'q1',
+        question: 'Qual direção visual e hierarquia de conversão você prefere priorizar?',
+        options: ['Minimalista moderno com CTA acima da dobra (Recomendado)', 'Editorial rico com seções detalhadas e comparativos', 'Corporativo clássico de alta sobriedade'],
+        recommended: 'Minimalista moderno com CTA acima da dobra (Recomendado)',
+        defense: 'Layouts minimalistas com foco no CTA principal reduzem fricção cognitiva, carregam mais rápido no mobile e costumam converter melhor.'
+      },
+      {
+        qid: 'q2',
+        question: 'Como devemos estruturar a navegação e alternância de conteúdo/idiomas?',
+        options: ['Abas ou seletor instantâneo na mesma página sem recarregar (Recomendado)', 'Seções empilhadas lado a lado com âncoras no topo', 'Páginas separadas ligadas por menu'],
+        recommended: 'Abas ou seletor instantâneo na mesma página sem recarregar (Recomendado)',
+        defense: 'A troca instantânea via JavaScript vanilla mantém o arquivo único autocontido, funciona no GitHub Pages e melhora a experiência mobile.'
+      },
+      {
+        qid: 'q3',
+        question: 'Qual nível de prova social e objeções devemos destacar antes dos planos?',
+        options: ['Tabela comparativa objetiva + FAQ curto + garantia clara (Recomendado)', 'Depoimentos longos com foco em histórias', 'Apenas benefícios em bullets e preço direto'],
+        recommended: 'Tabela comparativa objetiva + FAQ curto + garantia clara (Recomendado)',
+        defense: 'Responder às principais objeções logo antes dos planos aumenta a confiança do visitante e eleva a nota de UX e Copy na auditoria.'
+      }
+    ];
+  }
+  return [
+    {
+      qid: 'q1',
+      question: 'Qual prioridade técnica devemos adotar na arquitetura da solução?',
+      options: ['Simplicidade modular e fácil manutenção (Recomendado)', 'Máxima performance com otimizações agressivas', 'Entrega rápida mínima (MVP enxuto)'],
+      recommended: 'Simplicidade modular e fácil manutenção (Recomendado)',
+      defense: 'Código modular e legível reduz bugs em ciclos futuros de auditoria e facilita edições cirúrgicas.'
+    },
+    {
+      qid: 'q2',
+      question: 'Como prefere o tratamento de erros e validações?',
+      options: ['Validação rigorosa com mensagens claras e fallback seguro (Recomendado)', 'Falha rápida com logs técnicos detalhados', 'Tratamento básico apenas nos fluxos principais'],
+      recommended: 'Validação rigorosa com mensagens claras e fallback seguro (Recomendado)',
+      defense: 'Validação com fallback evita paradas silenciosas e garante estabilidade em produção.'
+    },
+    {
+      qid: 'q3',
+      question: 'Qual profundidade de documentação e testes automatizados incluir?',
+      options: ['README claro + script de verificação objetiva (Recomendado)', 'Apenas verificação de sintaxe rápida', 'Documentação extensa passo a passo'],
+      recommended: 'README claro + script de verificação objetiva (Recomendado)',
+      defense: 'Ter um comando objetivo de teste comprova funcionamento real sem inflar o projeto.'
+    }
+  ];
+}
+
+async function generateSocraticRefinement(objective, convSlug, sessionKey) {
+  const refId = `ref-${Date.now()}`;
+  const fallbackQs = buildFallbackSocraticQuestions(objective);
+  const initial = {
+    active: true,
+    id: refId,
+    convSlug,
+    sessionKey: sessionKey || '',
+    objective: String(objective || '').slice(0, 300),
+    createdAt: new Date().toISOString(),
+    questions: fallbackQs.map(q => ({ ...q, answered: null }))
+  };
+  saveRefinementState(initial);
+
+  // Enrich asynchronously with Avell local model (0 cloud quota, never blocks pipeline)
+  try {
+    const sys = 'Gere exatamente 3 perguntas socraticas de multipla escolha em PT-BR para refinar o pedido do usuario. Responda APENAS JSON valido: [{"question":"...","options":["Opcao A (Recomendado)","Opcao B","Opcao C"],"defense":"Por que a opcao A recomendada e melhor"}].';
+    const r = await fetch('http://127.0.0.1:11435/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'qwen2.5:1.5b',
+        stream: false,
+        keep_alive: 0,
+        max_tokens: 700,
+        messages: [{ role: 'system', content: sys }, { role: 'user', content: `Pedido: ${String(objective || '').slice(0, 400)}` }]
+      }),
+      signal: AbortSignal.timeout(18000)
+    });
+    if (r.ok) {
+      const j = await r.json().catch(() => null);
+      let txt = String(j?.choices?.[0]?.message?.content || '').trim();
+      const m = txt.match(/\[[\s\S]*\]/);
+      if (m) {
+        const arr = JSON.parse(m[0]);
+        if (Array.isArray(arr) && arr.length >= 2) {
+          const parsedQs = arr.slice(0, 4).map((it, idx) => {
+            const opts = Array.isArray(it.options) && it.options.length >= 2 ? it.options.map(String) : fallbackQs[0].options;
+            if (!/\(Recomendado\)/i.test(opts[0])) opts[0] = `${opts[0]} (Recomendado)`;
+            return {
+              qid: `q${idx + 1}`,
+              question: String(it.question || fallbackQs[0].question),
+              options: opts,
+              recommended: opts[0],
+              defense: String(it.defense || 'Opção mais equilibrada para qualidade, UX e manutenção.'),
+              answered: null
+            };
+          });
+          if (currentRefinement?.id === refId && !currentRefinement.questions.some(q => q.answered)) {
+            saveRefinementState({ ...currentRefinement, questions: parsedQs });
+          }
+        }
+      }
+    }
+  } catch {}
+}
 let deepseekQueue = Promise.resolve();
 const enqueueDeepSeek = (fn) => {
   const next = deepseekQueue.then(fn, fn);
@@ -601,8 +725,68 @@ const server = http.createServer(async (req, res) => {
       blocked: [{ worker_id: 'mini-pc-cpu', node: 'mini-pc', provider: 'ollama', state: 'SUSPENSO PELO PROPRIETÁRIO' }]
     }));
   }
-  if (p === '/dl' && req.method === 'GET') {
+  if (p === '/dl' && (req.method === 'GET' || req.method === 'POST')) {
     const q = new URL(req.url || '/', 'http://127.0.0.1').searchParams;
+    const action = q.get('action') || '';
+    if (action === 'refine_state' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(currentRefinement || { active: false, questions: [] }));
+    }
+    if (action === 'refine_answer' && req.method === 'POST') {
+      let bodyStr = '';
+      for await (const ch of req) bodyStr += ch;
+      const payload = JSON.parse(bodyStr || '{}');
+      if (!currentRefinement || (payload.id && currentRefinement.id !== payload.id)) {
+        res.writeHead(404); return res.end(JSON.stringify({ ok: false, error: 'Refinamento não encontrado' }));
+      }
+      const qObj = currentRefinement.questions.find(x => x.qid === payload.qid);
+      if (!qObj) {
+        res.writeHead(404); return res.end(JSON.stringify({ ok: false, error: 'Pergunta não encontrada' }));
+      }
+      const chosen = payload.choice === '__auto__' ? (qObj.recommended || qObj.options[0]) : String(payload.choice || '').trim();
+      const extra = String(payload.customText || '').trim();
+      qObj.answered = {
+        choice: chosen,
+        autoSelected: payload.choice === '__auto__',
+        customText: extra,
+        ts: new Date().toISOString()
+      };
+      saveRefinementState(currentRefinement);
+
+      const slug = currentRefinement.convSlug || lastActiveConvSlug;
+      const summaryLine = `- **${qObj.question}** -> Escolha: \`${chosen || '(texto livre)'}\`${payload.choice === '__auto__' ? ' *(IA escolheu o recomendado)*' : ''}${extra ? ` | Detalhes extras: "${extra}"` : ''}`;
+      const list = pendingRefinementsBySlug.get(slug) || [];
+      list.push(summaryLine);
+      pendingRefinementsBySlug.set(slug, list);
+      try {
+        const refMd = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${slug}-refinements.md`);
+        fs.appendFileSync(refMd, `${summaryLine}\n`, 'utf8');
+      } catch {}
+
+      const sk = payload.sessionKey || currentRefinement.sessionKey || lastActiveSessionKey;
+      if (sk) {
+        const injectMsg = `💡 **Refinamento Socrático Aplicado na Execução Atual:**\n${summaryLine}`;
+        execFile('C:\\ai-server\\node24\\node.exe', [
+          'C:\\ai-server\\openclaw\\node_modules\\openclaw\\openclaw.mjs',
+          'gateway', 'call', 'chat.inject', '--params', JSON.stringify({ sessionKey: sk, message: injectMsg }), '--timeout', '5000'
+        ], { timeout: 6000 }, () => {});
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, question: qObj, refinement: currentRefinement }));
+    }
+    if (action === 'refine_open_chat' && req.method === 'POST') {
+      let bodyStr = '';
+      for await (const ch of req) bodyStr += ch;
+      const payload = JSON.parse(bodyStr || '{}');
+      const newSessionKey = `agent:main:dashboard:duvida-${Date.now()}`;
+      const askMsg = `Tenho uma dúvida sobre esta decisão do projeto ("${String(payload.objective || '').slice(0, 160)}"):\n\n**Pergunta:** ${payload.question || ''}\n**Recomendação sugerida:** ${payload.recommended || ''}\n**Justificativa:** ${payload.defense || ''}\n\nExplique os prós, contras e me ajude a escolher a melhor opção.`;
+      execFile('C:\\ai-server\\node24\\node.exe', [
+        'C:\\ai-server\\openclaw\\node_modules\\openclaw\\openclaw.mjs',
+        'gateway', 'call', 'chat.send', '--params', JSON.stringify({ sessionKey: newSessionKey, message: askMsg, idempotencyKey: `ref-chat-${Date.now()}` }), '--timeout', '8000'
+      ], { timeout: 9000 }, () => {});
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, sessionKey: newSessionKey, url: `/chat?session=${encodeURIComponent(newSessionKey)}` }));
+    }
     const rootKey = q.get('root') || 'ws';
     const rel = String(q.get('f') || '').replace(/^[/\\]+/, '');
     const sig = String(q.get('sig') || '');
@@ -1130,6 +1314,9 @@ const server = http.createServer(async (req, res) => {
       emitProgress(`🟢 **Etapa 1 concluída** (${synthRes?.modelUsed || 'local'}, ${synthRes?.durationSec || '0.1'}s)\n`);
       const consolidatedTitle = (smartSummary.match(/###\s*Objetivo Real Consolidado\s*\n+([^\n]+)/i)?.[1] || effectiveObjective).replace(/^[-*]\s*/, '');
       convSlug = resumedRoadmap?.slug || extractConversationSlug(body, lastUserRaw, consolidatedTitle);
+      if (!currentRefinement || currentRefinement.convSlug !== convSlug) {
+        void generateSocraticRefinement(effectiveObjective, convSlug, activeSessionKey);
+      }
 
       const handoffPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-handoff.md`);
       const planPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-plan.md`);
@@ -1502,7 +1689,11 @@ const server = http.createServer(async (req, res) => {
           '5) Na resposta final, SEMPRE mostre com emojis coloridos (🟢/🟡/🔵/🔴/⚪) + qual IA processou + tempo gasto: "## 🗺️ Roteiro e Etapas Executadas", "## 🚀 Roadmap de Execução" detalhado e "## 📦 Arquivos Gerados" com links clicáveis de download.'
         ].join(' ')
       };
-      const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];
+      const activeRefs = pendingRefinementsBySlug.get(convSlug) || [];
+      const refSystemMsg = activeRefs.length
+        ? [{ role: 'system', content: `[PREFERENCIAS DO USUARIO (MODAL SOCRATICO - APLICAR IMEDIATAMENTE)]:\n${activeRefs.join('\n')}` }]
+        : [];
+      const extraMsgs = deepseekNotice ? [gateMsg, ...refSystemMsg, { role: 'system', content: deepseekNotice }] : [gateMsg, ...refSystemMsg];
       const gatedBody = { ...body, messages: [...extraMsgs, ...msgs] };
       const BLOCKED_LOOP_TOOLS = new Set(['sessions_yield', 'tool_search', 'tool_describe', 'session_project', 'memory_search', 'ask_user', 'dashboard', 'portal', 'presence', 'screen']);
       const rawTools = Array.isArray(body.tools) ? body.tools : [];
