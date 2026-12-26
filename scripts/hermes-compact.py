@@ -33,7 +33,14 @@ def main() -> int:
         return 0
 
     freelm_key = load_freelm_key()
-    attempts = []
+    attempts = [
+        {
+            "model": "qwen2.5:1.5b",
+            "base_url": "http://127.0.0.1:11435/v1",
+            "api_key": "ollama-avell",
+            "ctx": 16384,
+        }
+    ]
     if freelm_key:
         attempts.append({
             "model": "fast",
@@ -41,12 +48,6 @@ def main() -> int:
             "api_key": freelm_key,
             "ctx": 131072,
         })
-    attempts.append({
-        "model": "qwen2.5:1.5b",
-        "base_url": "http://127.0.0.1:11435/v1",
-        "api_key": "ollama-avell",
-        "ctx": 16384,
-    })
 
     for att in attempts:
         try:
