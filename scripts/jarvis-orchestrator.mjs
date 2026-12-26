@@ -2256,20 +2256,7 @@ const server = http.createServer(async (req, res) => {
       };
 
       const pipeUpstream = async (upRes, nodeName, provName, modelName, retryFn = null) => {
-        if (!shouldUseFreeLMFirst) {
-        try {
-          const fRes = await withLiveHeartbeat('FreeLM Nuvem (fallback pós-GPU)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-            body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
-            signal: AbortSignal.timeout(25000)
-          }));
-          if (fRes.ok) {
-            return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
-          }
-        } catch {}
-      }
-      stopKeepalive();
+        stopKeepalive();
         if (!res.headersSent) {
           res.writeHead(upRes.status, {
             'Content-Type': upRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
@@ -2740,11 +2727,11 @@ const server = http.createServer(async (req, res) => {
           const fRes = await withLiveHeartbeat('FreeLM Nuvem (fallback pós-GPU)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-            body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
+            body: JSON.stringify({ ...gatedBody, ...(filteredTools.length ? { tools: filteredTools } : {}), messages: freelmMsgs, model: freelmModelAlias }),
             signal: AbortSignal.timeout(25000)
           }));
           if (fRes.ok) {
-            return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
+            return await pipeUpstream(fRes, 'nuvem', 'freelm', freelmModelAlias, makeAutoContinueRetry(freelmMsgs, freelmModelAlias));
           }
         } catch {}
       }
@@ -2756,19 +2743,6 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (stream) {
-      if (!shouldUseFreeLMFirst) {
-        try {
-          const fRes = await withLiveHeartbeat('FreeLM Nuvem (fallback pós-GPU)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-            body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
-            signal: AbortSignal.timeout(25000)
-          }));
-          if (fRes.ok) {
-            return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
-          }
-        } catch {}
-      }
       stopKeepalive();
       if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       try {
