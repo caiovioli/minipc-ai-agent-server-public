@@ -754,15 +754,21 @@ const server = http.createServer(async (req, res) => {
         res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: msg }, finish_reason: null }] })}\n\n`);
       } catch {}
     };
-    const renderLiveRoadmap = (steps, doneCount, activeStep, headerNote = '') => {
+    const renderLiveRoadmap = (steps, doneCount, activeStep, headerNote = '', extra = null) => {
       if (!Array.isArray(steps) || !steps.length) return '';
       const rows = steps.map((s, idx) => {
         const n = idx + 1;
         const em = n <= doneCount ? '🟢' : (n === activeStep ? '🟡' : '⚪');
-        const cleanStep = String(s || '').replace(/^[🟢🟡🔵🔴⚪\s]+/, '');
-        return `${em} **${n}.** ${cleanStep}`;
+        const cleanStep = fixMojibake(String(s || '')).replace(/^[🟢🟡🔵🔴⚪\s]+/, '');
+        const statusTag = n <= doneCount ? ' _(concluído)_' : (n === activeStep ? ' _(em andamento)_' : '');
+        return `${em} **${n}.** ${cleanStep}${statusTag}`;
       });
-      return `\n### 🚀 Roadmap Atualizado (${doneCount}/${steps.length} concluídos)${headerNote ? ` — ${headerNote}` : ''}\n${rows.join('\n')}\n\n`;
+      const details = [];
+      if (extra?.currentAction) details.push(`- ⚙️ **Executando agora:** \`${fixMojibake(extra.currentAction)}\``);
+      if (extra?.editedFiles?.length) details.push(`- 📝 **Arquivos editados:** ${extra.editedFiles.map(f => `\`${path.basename(f)}\``).join(', ')}`);
+      if (extra?.executedCommands?.length) details.push(`- 💻 **Últimos comandos/tools:** ${extra.executedCommands.slice(-4).map(c => `\`${fixMojibake(c)}\``).join(' | ')}`);
+      const detailBlock = details.length ? `\n${details.join('\n')}\n` : '\n';
+      return `\n### 🚀 Roadmap Atualizado (${doneCount}/${steps.length} concluídos)${headerNote ? ` — ${fixMojibake(headerNote)}` : ''}\n${rows.join('\n')}${detailBlock}\n`;
     };
     if (isStreamEarly) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -793,10 +799,24 @@ const server = http.createServer(async (req, res) => {
       for (const l of lines.slice(0, 3)) appendLearningToRegras(l);
     };
 
+    const fixMojibake = (txt) => {
+      let s = String(txt || '');
+      if (/[ÃÂâð][^\s]{0,3}/.test(s)) {
+        try {
+          const decoded = Buffer.from(s, 'latin1').toString('utf8');
+          if (!decoded.includes('\uFFFD') && decoded.length > 0 && decoded !== s) s = decoded;
+        } catch {}
+      }
+      return s;
+    };
+
     // Strip OpenClaw runtime/metadata wrappers to extract the real human prompt
     const extractHumanObjective = (txt) => {
-      let s = String(txt || '');
+      let s = fixMojibake(String(txt || ''));
       s = s.replace(/\[[A-Za-z]{3}\s+\d{4}-\d{2}-\d{2}[^\]]*\]\s*(?:Conversation info:\s*(?:⟦openclaw:ctx⟧\s*)?)?/gi, ' ');
+      s = s.replace(/##\s*Tooling[\s\S]*?(?=##\s*(?!Tooling|UI Presentation|Deferred)|$)/gi, ' ');
+      s = s.replace(/###\s*Deferred Tool Schemas[\s\S]*?(?=##\s*|$)/gi, ' ');
+      s = s.replace(/##\s*UI Presentation[\s\S]*?(?=##\s*|$)/gi, ' ');
       s = s.replace(/For this turn only[\s\S]*?(?:End OpenClaw runtime context\.|End turn instructions\.|$)/gi, ' ');
       s = s.replace(/This turn only:[\s\S]*?End turn instructions\./gi, ' ');
       s = s.replace(/Continue the current task from the existing transcript[\s\S]*?(?=\n\n|$)/gi, ' ');
@@ -810,20 +830,24 @@ const server = http.createServer(async (req, res) => {
     };
 
     const cleanObjective = extractHumanObjective(lastUserRaw);
-    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime/i.test(lastUserRaw.slice(0, 500));
+    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas/i.test(lastUserRaw.slice(0, 800)) || cleanObjective.length < 2;
     const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
     const findLatestActiveRoadmap = () => {
       const plansDir = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans';
       if (!fs.existsSync(plansDir)) return null;
       try {
         const files = fs.readdirSync(plansDir)
-          .filter(f => f.endsWith('-roadmap.json') && !/^continue/i.test(f))
+          .filter(f => f.endsWith('-roadmap.json') && !/^continue/i.test(f) && !/^tooling-/i.test(f))
           .map(f => {
             const p = path.join(plansDir, f);
             const st = JSON.parse(fs.readFileSync(p, 'utf8'));
+            if (st) {
+              if (st.objective) st.objective = fixMojibake(st.objective);
+              if (Array.isArray(st.steps)) st.steps = st.steps.map(fixMojibake);
+            }
             return { file: p, mtime: fs.statSync(p).mtimeMs, state: st, slug: st?.convSlug || f.replace(/-roadmap\.json$/, '') };
           })
-          .filter(x => x.slug && !/^continue\b/i.test(x.slug))
+          .filter(x => x.slug && !/^continue\b/i.test(x.slug) && !/^tooling-/i.test(x.slug))
           .sort((a, b) => b.mtime - a.mtime);
         const incomplete = files.find(x => !x.state?.auditDone || (Number(x.state?.currentStep || 1) < Number(x.state?.totalSteps || 1)));
         return incomplete || files[0] || null;
@@ -1118,16 +1142,16 @@ const server = http.createServer(async (req, res) => {
           const rmStarted = Date.now();
           const { stdout: rmOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }));
           rmSec = ((Date.now() - rmStarted) / 1000).toFixed(1);
-          const rmText = String(rmOut || '').trim();
+          const rmText = fixMojibake(String(rmOut || '').trim());
           fs.writeFileSync(roadmapMdPath, `# Roadmap Detalhado (${convSlug}) — ${new Date().toISOString()}\n\n${rmText}\n`, 'utf8');
-          rmSteps = parseRoadmapSteps(rmText);
+          rmSteps = parseRoadmapSteps(rmText).map(fixMojibake);
           totalSteps = rmSteps.length || 1;
           stepDesc = rmSteps[0] || effectiveObjective;
-          emitProgress(`🟢 **Roadmap criado** (${totalSteps} passos, ${rmSec}s)\n${renderLiveRoadmap(rmSteps.length ? rmSteps : [stepDesc], 0, 1, 'Iniciando Passo 1')}`);
+          emitProgress(`🟢 **Roadmap criado** (${totalSteps} passos, ${rmSec}s)\n${renderLiveRoadmap(rmSteps.length ? rmSteps : [stepDesc], 0, 1, 'Iniciando Passo 1', { editedFiles: projectFiles })}`);
           try {
             fs.writeFileSync(roadmapStatePath, JSON.stringify({
-              convSlug, objective: effectiveObjective, steps: rmSteps.length ? rmSteps : [effectiveObjective],
-              currentStep: 1, totalSteps, auditDone: false, roadmapMdPath, projectFiles, updatedAt: new Date().toISOString()
+              convSlug, objective: fixMojibake(effectiveObjective), steps: rmSteps.length ? rmSteps : [fixMojibake(effectiveObjective)],
+              currentStep: 1, totalSteps, auditDone: false, roadmapMdPath, projectFiles, editedFiles: [], executedCommands: [], updatedAt: new Date().toISOString()
             }, null, 2), 'utf8');
           } catch {}
         }
@@ -1149,7 +1173,7 @@ const server = http.createServer(async (req, res) => {
         ));
         const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
         emitProgress(`🟢 **Passo ${activeStep}/${totalSteps} recebido do DeepSeek** (${dsSec}s) | 🟡 Iniciando execução...\n`);
-        const dsPlan = String(dsOut || '').trim();
+        const dsPlan = fixMojibake(String(dsOut || '').trim());
         const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
         const planDoc = `# Resposta DeepSeek Passo 1/${totalSteps} (${convSlug}) — ${new Date().toISOString()}\n\n- **Regras:** \`${REGRAS_PATH}\`\n- **Handoff:** \`${handoffPath}\`\n- **Roadmap:** \`${roadmapMdPath}\`\n${downloadedFiles.length ? `- **Arquivos baixados:** ${downloadedFiles.join(', ')}\n` : ''}\n---\n\n${dsPlan}\n`;
         fs.writeFileSync(planPath, planDoc, 'utf8');
@@ -1202,8 +1226,29 @@ const server = http.createServer(async (req, res) => {
     // 2. Tool / PS result turn -> save timestamped exec log .md; if failed/incomplete, consult DeepSeek with regras.md + exec-log.md for next steps
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'tool') {
       const execLogPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-exec-log.md`);
-      const toolOut = String(typeof lastMsg.content === 'string' ? lastMsg.content : JSON.stringify(lastMsg.content || '')).slice(0, 4000);
+      const toolOut = fixMojibake(String(typeof lastMsg.content === 'string' ? lastMsg.content : JSON.stringify(lastMsg.content || ''))).slice(0, 4000);
       fs.writeFileSync(execLogPath, `# Log de Execucao (${convSlug}) — ${new Date().toISOString()}\n\n\`\`\`text\n${toolOut}\n\`\`\`\n`, 'utf8');
+
+      // Extract exact tool/command/file actions for transparent live reporting
+      const recentAsstTool = [...msgs].reverse().find(m => m && m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length > 0);
+      const lastActions = [];
+      const touchedFiles = [];
+      if (recentAsstTool) {
+        for (const tc of recentAsstTool.tool_calls) {
+          const fn = tc?.function?.name || 'tool';
+          let argsObj = {};
+          try { argsObj = typeof tc?.function?.arguments === 'string' ? JSON.parse(tc.function.arguments) : (tc?.function?.arguments || {}); } catch {}
+          const target = argsObj.path || argsObj.file_path || argsObj.command || argsObj.query || '';
+          const shortTarget = String(target).replace(/\s+/g, ' ').slice(0, 90);
+          lastActions.push(`${fn}(${shortTarget})`);
+          if ((fn === 'write' || fn === 'edit' || fn === 'apply_patch') && (argsObj.path || argsObj.file_path)) {
+            touchedFiles.push(String(argsObj.path || argsObj.file_path));
+          }
+        }
+      }
+      if (lastActions.length) {
+        emitProgress(`\n💻 **Executado:** ${lastActions.map(a => `\`${a}\``).join(' | ')}${touchedFiles.length ? `\n📝 **Arquivo(s) editado(s):** ${touchedFiles.map(f => `\`${f}\``).join(', ')}` : ''}\n`);
+      }
 
       if (/error|denied|failed|exception|timeout|falhou/i.test(toolOut)) {
         try {
@@ -1272,8 +1317,10 @@ const server = http.createServer(async (req, res) => {
               } catch {}
 
               const nextStep = st.currentStep + 1;
-              const nextDesc = st.steps?.[nextStep - 1] || `Etapa ${nextStep}`;
-              emitProgress(`🟢 **Passo ${st.currentStep}/${st.totalSteps} concluído** (checkpoint GitHub)\n${renderLiveRoadmap(st.steps || [], st.currentStep, nextStep, `Consultando DeepSeek Passo ${nextStep}/${st.totalSteps}`)}`);
+              const nextDesc = fixMojibake(st.steps?.[nextStep - 1] || `Etapa ${nextStep}`);
+              st.editedFiles = Array.from(new Set([...(st.editedFiles || []), ...touchedFiles]));
+              st.executedCommands = [...(st.executedCommands || []), ...lastActions].slice(-12);
+              emitProgress(`🟢 **Passo ${st.currentStep}/${st.totalSteps} concluído** (checkpoint GitHub)\n${renderLiveRoadmap(st.steps || [], st.currentStep, nextStep, `Consultando DeepSeek Passo ${nextStep}/${st.totalSteps}`, { currentAction: lastActions.join(', '), editedFiles: st.editedFiles, executedCommands: st.executedCommands })}`);
               const stepPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-step-${nextStep}.md`);
               const stepArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
               if (fs.existsSync(REGRAS_PATH)) stepArgs.push('--file', REGRAS_PATH);
@@ -1300,7 +1347,7 @@ const server = http.createServer(async (req, res) => {
               const { stdout: stOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }));
               const stSec = ((Date.now() - tSt0) / 1000).toFixed(1);
               emitProgress(`🟢 **Passo ${nextStep}/${st.totalSteps} recebido do DeepSeek** (${stSec}s) | 🟡 Executando...\n`);
-              const stPlan = String(stOut || '').trim();
+              const stPlan = fixMojibake(String(stOut || '').trim());
               fs.writeFileSync(stepPath, `# Passo ${nextStep}/${st.totalSteps} (${convSlug}) — ${new Date().toISOString()}\n\n${stPlan}\n`, 'utf8');
               st.currentStep = nextStep;
               st.updatedAt = new Date().toISOString();
@@ -1339,7 +1386,7 @@ const server = http.createServer(async (req, res) => {
         role: 'system',
         content: [
           'EXIGÊNCIAS OBRIGATÓRIAS DE AVANÇO E ENTREGA:',
-          '1) NUNCA pare por erros de ferramenta/rede: para TUDO o que for fazer, quebre em Roadmap Recursivo (Macro -> Sub-etapas -> Micro-passos atômicos 1 -> 1.1 -> 1.1.1), interprete o que já foi entregue e avance um micro-passo por vez.',
+          '1) NUNCA pare por erros de ferramenta/rede: para TUDO o que for fazer, quebre em Roadmap Recursivo (Macro -> Sub-etapas -> Micro-passos atômicos 1 -> 1.1 -> 1.1.1), interprete o que já foi entregue e avance um micro-passo por vez. PROIBIDO chamar sessions_yield ou tool_search em loop; use write/edit/read/exec diretamente.',
           '2) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
           '3) PROIBIDO fazer git push antes de validar sintaxe + auditar o arquivo completo no DeepSeek (deepseek-web.mjs) com nota > 9/10 (até 10 ciclos) e salvar *-deepseek-review.md.',
           '4) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
@@ -1403,8 +1450,16 @@ const server = http.createServer(async (req, res) => {
             ...(realPipelineLines.length ? realPipelineLines : [`- 🔵 **Etapa 1 — Contexto da Sessão (${convSlug})** | IA: \`jarvis/auto\` | Tempo: **0.1s**`]),
             `- 🟢 **Etapa 3 — Execução / Resposta Final** | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**`
           ].join('\n');
+          let stSnap = null;
+          try {
+            const p = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
+            if (fs.existsSync(p)) stSnap = JSON.parse(fs.readFileSync(p, 'utf8'));
+          } catch {}
+          const editedList = (stSnap?.editedFiles || []).map(f => `- 📝 \`${fixMojibake(f)}\``).join('\n') || '- _(nenhum arquivo editado registrado nesta sessão)_';
+          const cmdList = (stSnap?.executedCommands || []).map(c => `- 💻 \`${fixMojibake(c)}\``).join('\n') || '- _(nenhum comando registrado nesta sessão)_';
+          const inProg = stSnap?.steps?.length ? renderLiveRoadmap(stSnap.steps, stSnap.auditDone ? stSnap.totalSteps : Math.max(0, (stSnap.currentStep || 1) - 1), stSnap.auditDone ? 0 : (stSnap.currentStep || 1), stSnap.auditDone ? 'Concluído' : `Em andamento (${stSnap.currentStep}/${stSnap.totalSteps})`) : '';
           const dls = realDownloadLinks.length ? `\n\n## 📦 Arquivos Gerados e Downloads\n- ${realDownloadLinks.join('\n- ')}` : '';
-          return `\n\n---\n\n## 🗺️ Roteiro e Etapas Executadas\n${steps}\n\n## 🚀 Roadmap Recursivo de Execução (3 Trilhas)\n### 🧠 Roadmap do DeepSeek (Planejamento & Comandos)\n- 🟢 **1.1** Análise do handoff + regras.md + geração do Roadmap | IA: \`DeepSeek Web (R1+Search)\`\n- 🟢 **1.2** Entrega passo a passo das ações objetivas | IA: \`DeepSeek Web (R1+Search)\`\n\n### 🤖 Roadmap do OpenClaw (Execução Local & GitHub)\n- 🟢 **2.1** Interpretação e despacho multi-agente | IA: \`jarvis/auto\`\n- 🟢 **2.2** Execução de ferramentas e arquivos | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**\n- 🔵 **2.3** Checkpoint e publicação pública no GitHub | IA: \`${provName}/${modelName}\`\n\n### 🛡️ Roadmap da Auditoria (QA 10/10)\n- 🔵 **3.1** Validação de sintaxe, links e UTF-8 | IA: \`${provName}/${modelName}\`\n- 🔵 **3.2** Auditoria do arquivo completo no DeepSeek (até 10x, aceite > 9/10) | IA: \`DeepSeek Web (R1+Search)\`${dls}\n`;
+          return fixMojibake(`\n\n---\n\n## 🗺️ Roteiro e Etapas Executadas\n${steps}\n${inProg}\n### 📝 Arquivos Editados e Sendo Editados\n${editedList}\n\n### 💻 Comandos e Ferramentas Executadas\n${cmdList}\n\n## 🚀 Roadmap Recursivo de Execução (3 Trilhas)\n### 🧠 Roadmap do DeepSeek (Planejamento & Comandos)\n- 🟢 **1.1** Análise do handoff + regras.md + geração do Roadmap | IA: \`DeepSeek Web (R1+Search)\`\n- 🟢 **1.2** Entrega passo a passo das ações objetivas | IA: \`DeepSeek Web (R1+Search)\`\n\n### 🤖 Roadmap do OpenClaw (Execução Local & GitHub)\n- 🟢 **2.1** Interpretação e despacho multi-agente | IA: \`jarvis/auto\`\n- 🟢 **2.2** Execução de ferramentas e arquivos | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**\n- 🔵 **2.3** Checkpoint e publicação pública no GitHub | IA: \`${provName}/${modelName}\`\n\n### 🛡️ Roadmap da Auditoria (QA 10/10)\n- 🔵 **3.1** Validação de sintaxe, links e UTF-8 | IA: \`${provName}/${modelName}\`\n- 🔵 **3.2** Auditoria do arquivo completo no DeepSeek (até 10x, aceite > 9/10) | IA: \`DeepSeek Web (R1+Search)\`${dls}\n`);
         };
         while (true) {
           const { value, done } = await reader.read();
