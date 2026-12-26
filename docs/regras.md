@@ -80,3 +80,8 @@ Toda resposta final ao usuário deve conter, além da resposta principal:
   4. Listar convites pendentes de organização: `gh api user/memberships/orgs`
   5. Aceitar convite de organização: `gh api -X PATCH user/memberships/orgs/<ORG> -f state=active`
   6. Clonar no sandbox após aceitar: `git clone https://github.com/<dono>/<repo>.git C:\ai-server\workspaces\ia-first\projects\<repo>`
+- **Aprendizado Geral — Comandos Simples & Diagnóstico Empírico (Anti-"Não Consigo"):**
+  - **Nunca** responder "não consigo" com base em um erro antigo do histórico ou em uma única tentativa que deu `403`/`404`.
+  - Se um endpoint exigir admin (`repos/<dono>/<repo>/invitations` -> `403`), trocar imediatamente para o escopo do usuário autenticado (`user/repository_invitations`, `user/memberships/orgs`, `user/repos`).
+  - Em qualquer tarefa de CLI (`gh`, `git`, `node`, `pwsh`), testar comandos simples de diagnóstico em 1 linha (`--help`, `status`, `api user/...`) antes de concluir que algo é impossível.
+  - **Nunca** usar `|` nem dentro de `--jq "..."` (ex.: proibido `--jq ".[] | ..."`; usar `gh api user/repository_invitations` puro ou `--jq ".[].id"`).
