@@ -1542,7 +1542,8 @@ loadInitial().then(connectSSE);
     };
 
     const cleanObjective = extractHumanObjective(lastUserRaw);
-    const isNativeOpenClawGoal = /\b(?:goal-loop|goal_loop|continue toward the goal|active goal:|##\s*goal\b)/i.test(lastUserRaw);
+    const isNativeOpenClawGoal = /\b(?:goal-loop|goal_loop|continue toward the goal|continue pursuing the current goal|advance the active goal|active goal:|##\s*goal\b)/i.test(lastUserRaw);
+    const isNativeGoalContinue = isNativeOpenClawGoal && /^(?:\[System\]\s*)?(?:Advance the active goal|Continue pursuing the current goal)/i.test(cleanObjective);
     const isInternalUtility = /pre-compaction memory flush|exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:|openclaw exec completion|exec completed/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
     const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
     const wantsImmediateExec = (txt) => /\b(?:executar\s+de\s+imediato|execute\s+de\s+imediato|executa\s+de\s+imediato|rodar\s+de\s+imediato|roda\s+de\s+imediato|executar\s+direto|executa\s+direto|pode\s+executar\s+(?:direto|agora|ja|já)|sem\s+confirmar|n[aã]o\s+precisa\s+confirmar|fa[cç]a\s+direto|j[aá]\s+executa|execute\s+immediately|run\s+immediately)\b/i.test(String(txt || ''));
@@ -1665,10 +1666,10 @@ loadInitial().then(connectSSE);
     const awaitingFast = (isFastMode && !isInternalUtility && lastMsg?.role === 'user' && !immediateExecRequested && isFastConfirmation(cleanObjective))
       ? findFastStateByStage('awaiting_confirmation', activeSessionKey)
       : null;
-    const anyActiveFastOnContinue = (isFastMode && !isInternalUtility && lastMsg?.role === 'user' && !awaitingFast && isContinuePrompt(cleanObjective))
+    const anyActiveFastOnContinue = (isFastMode && !isInternalUtility && lastMsg?.role === 'user' && !awaitingFast && (isContinuePrompt(cleanObjective) || isNativeGoalContinue))
       ? (findFastStateByStage('executing', activeSessionKey) || findFastStateByStage('preparing_files', activeSessionKey))
       : null;
-    const resumedRoadmap = ((!isFastMode || (!awaitingFast && !anyActiveFastOnContinue)) && isContinuePrompt(cleanObjective)) ? findLatestActiveRoadmap() : null;
+    const resumedRoadmap = ((!isFastMode || (!awaitingFast && !anyActiveFastOnContinue)) && (isContinuePrompt(cleanObjective) || isNativeGoalContinue)) ? findLatestActiveRoadmap() : null;
     const effectiveObjective = awaitingFast?.state?.objective
       ? String(awaitingFast.state.objective)
       : (anyActiveFastOnContinue?.state?.objective
@@ -1960,7 +1961,7 @@ loadInitial().then(connectSSE);
     }
 
     // 1. New human request -> synthesize full conversation handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
-    if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2 && Date.now() >= deepseekBusyUntil) {
+    if (!isLiveVoice && !isInternalUtility && !isNativeGoalContinue && lastMsg?.role === 'user' && cleanObjective.length >= 2 && Date.now() >= deepseekBusyUntil) {
       emitProgress(`🟡 **Etapa 1** — ${resumedRoadmap ? `Retomando tarefa ativa (\`${resumedRoadmap.slug}\`)...` : 'Interpretando contexto, skills e gerando handoff...'}\n`);
       const transcript = buildConversationTranscript(msgs);
       const skillsCtx = getRelevantSkillsContext(effectiveObjective);
@@ -1987,7 +1988,7 @@ loadInitial().then(connectSSE);
         const wsRoot = 'C:\\ai-server\\workspaces\\ia-first';
         const picked = [];
         try {
-          const matches = String(ctxText || '').match(/[A-Za-z0-9_.\-\\/:]+\.(?:html|css|js|mjs|ts|py|ps1|json|md|txt)\b/gi) || [];
+          const matches = String(ctxText || '').match(/[A-Za-z0-9_.\-\\/:]+\.(?:html|css|js|mjs|ts|py|ps1|lua|json|md|txt)\b/gi) || [];
           for (const rawM of matches) {
             if (/secrets|\.env|\.key|\.pem|\.cfg|\.pub|rcon|id_ed25519|topwanted_vps|credentials|password|token|handoff|deepseek-plan|exec-log|\.jarvis-|AGENTS\.md|SOUL\.md|IDENTITY\.md|USER\.md|DREAMS\.md|regras\.md/i.test(rawM)) continue;
             const candidate = path.isAbsolute(rawM)
@@ -2986,6 +2987,12 @@ loadInitial().then(connectSSE);
             ...(m.name ? { name: m.name } : {})
           });
         }
+        if (!out.some(x => x.role === 'user')) {
+          const firstNonSys = out.findIndex(x => x.role !== 'system');
+          const fallbackUser = { role: 'user', content: String(cleanObjective || effectiveObjective || 'Continue pursuing the current goal.').slice(0, 1500) };
+          if (firstNonSys >= 0) out.splice(firstNonSys, 0, fallbackUser);
+          else out.push(fallbackUser);
+        }
         return out;
       };
       const cloudNonSys = (allNonSys.length > 6 && hermesFailoverCache.get(convSlug)?.msgs?.length)
@@ -3052,6 +3059,12 @@ loadInitial().then(connectSSE);
             out.push({ role: m.role, content: clipped });
           }
         }
+        if (!out.some(x => x.role === 'user')) {
+          const firstNonSys = out.findIndex(x => x.role !== 'system');
+          const fallbackUser = { role: 'user', content: String(cleanObjective || effectiveObjective || 'Continue pursuing the current goal.').slice(0, 1500) };
+          if (firstNonSys >= 0) out.splice(firstNonSys, 0, fallbackUser);
+          else out.push(fallbackUser);
+        }
         return out;
       };
       let compactMsgs = compactForGpu16k([...extraMsgs, ...sysMsgs, ...nonSysMsgs]);
@@ -3067,10 +3080,10 @@ loadInitial().then(connectSSE);
           const avellRole = detectAvellRole();
           // Etapa 1 sequencial (Raciocinio -> descarrega VRAM) se ainda nao houver plano DeepSeek no turno inicial
           if (!deepseekNotice && lastMsg?.role === 'user' && (avellRole === 'code' || avellRole === 'reasoning')) {
-            for (const rModel of PREFERRED_MODELS['ollama-avell'].reasoning) {
+            for (const rModel of (PREFERRED_MODELS['ollama-avell'].reasoning || []).slice(0, 1)) {
               const tAv1 = Date.now();
               try {
-                const rRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
+                const rRes = await withLiveHeartbeat(`Avell Etapa 1 (${rModel})`, () => fetch(`${gw.endpoint}/v1/chat/completions`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
@@ -3079,12 +3092,12 @@ loadInitial().then(connectSSE);
                     keep_alive: 0,
                     max_tokens: 450,
                     messages: [
-                      { role: 'system', content: 'Voce e o estagio de raciocinio da Avell. Gere um Roadmap Recursivo (1 -> 1.1 -> 1.1.1, sem tool_calls) com micro-passos objetivos incluindo: (1) salvar em C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>; (2) validar sintaxe; (3) rodar auditoria no DeepSeek (deepseek-web.mjs) com o arquivo completo ate nota > 9/10 antes de git push; (4) publicar em repo PUBLICO na branch main com README.md, logs .md e GitHub Pages.' },
+                      { role: 'system', content: 'Voce e o estagio de raciocinio da Avell. Gere um Roadmap curto (1 -> 1.1 -> 1.1.1, sem tool_calls) respeitando os caminhos reais do workspace ou cache informado.' },
                       { role: 'user', content: cleanObjective }
                     ]
                   }),
-                  signal: AbortSignal.timeout(35000)
-                });
+                  signal: AbortSignal.timeout(20000)
+                }));
                 if (rRes.ok) {
                   const rJson = await rRes.json().catch(() => null);
                   const rTxt = rJson?.choices?.[0]?.message?.content?.trim();
@@ -3107,7 +3120,7 @@ loadInitial().then(connectSSE);
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ ...body, tools: filteredTools, model: gwModel, messages: compactMsgs, keep_alive: keepAliveVal }),
-                signal: AbortSignal.timeout(180000)
+                signal: AbortSignal.timeout(60000)
               }));
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls sequencial para ${gw.worker_id} (${gw.provider}/${gwModel}, papel=${avellRole}, keep_alive=0).`);
@@ -3125,7 +3138,7 @@ loadInitial().then(connectSSE);
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ ...body, tools: filteredTools, model: gwModel, messages: compactMsgs, keep_alive: keepAliveVal }),
-                signal: AbortSignal.timeout(180000)
+                signal: AbortSignal.timeout(60000)
               }));
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}, keep_alive=0, meta>=15t/s) após indisponibilidade da nuvem.`);
