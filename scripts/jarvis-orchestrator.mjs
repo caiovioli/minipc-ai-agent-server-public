@@ -1572,20 +1572,12 @@ const server = http.createServer(async (req, res) => {
 
     if (Date.now() < deepseekBusyUntil && !isLiveVoice && !isInternalUtility) {
       const remMin = Math.max(1, Math.ceil((deepseekBusyUntil - Date.now()) / 60000));
-      const waitMsg = `⏸️ **DeepSeek Web ainda em cooldown de "Server Busy"** (restam ~**${remMin} min** para retomar em nova conversa \`--new\`). Poupando recursos até lá.`;
-      if (isStreamEarly) {
-        stopKeepalive();
-        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: waitMsg }, finish_reason: null }] })}\n\n`);
-        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
-        res.write('data: [DONE]\n\n');
-        return res.end();
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: waitMsg }, finish_reason: 'stop' }] }));
+      deepseekNotice = `[AVISO DEEPSEEK INDISPONIVEL]: O DeepSeek Web está em cooldown de "Server Busy" (restam ~${remMin} min para nova tentativa em --new). Informe explicitamente ao usuário que está sem o DeepSeek no momento e entregue AGORA a MELHOR resposta possível usando sua própria inteligência e ferramentas locais, sem depender do DeepSeek.`;
+      injectUiStatus(`⚠️ **Sem DeepSeek no momento** (cooldown ~${remMin} min) — gerando a melhor resposta possível diretamente...`);
     }
 
     // 1. New human request -> synthesize full conversation handoff .md, send regras.md + handoff.md to DeepSeek, save timestamped response .md
-    if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2) {
+    if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'user' && cleanObjective.length >= 2 && Date.now() >= deepseekBusyUntil) {
       emitProgress(`🟡 **Etapa 1** — ${resumedRoadmap ? `Retomando tarefa ativa (\`${resumedRoadmap.slug}\`)...` : 'Interpretando contexto, skills e gerando handoff...'}\n`);
       const transcript = buildConversationTranscript(msgs);
       const skillsCtx = getRelevantSkillsContext(effectiveObjective);
@@ -1789,17 +1781,10 @@ const server = http.createServer(async (req, res) => {
         logEvent('', '', 'warn', `[DEEPSEEK_WEB_ERROR] ${reason}`);
         if (/DEEPSEEK_SERVER_BUSY|server is busy|servidor ocupado/i.test(reason)) {
           const pauseMsg = scheduleDeepSeekBusyCooldown(reason.slice(0, 90), `${effectiveObjective.slice(0, 200)} | Passo: ${stepDesc || ''}`);
-          if (isStreamEarly) {
-            stopKeepalive();
-            res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: pauseMsg }, finish_reason: null }] })}\n\n`);
-            res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
-            res.write('data: [DONE]\n\n');
-            return res.end();
-          }
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: pauseMsg }, finish_reason: 'stop' }] }));
+          deepseekNotice = `[AVISO DEEPSEEK INDISPONIVEL]: ${pauseMsg}\n\nNAO dependa do DeepSeek para responder agora: informe claramente ao usuário que está sem o DeepSeek no momento e entregue a MELHOR resposta possível com os recursos disponíveis (FreeLM/Avell/tools).`;
+        } else {
+          deepseekNotice = `[AVISO DEEPSEEK]: A consulta automatica ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. Informe que esta sem o DeepSeek no momento, entregue a melhor resposta possivel por etapas concretas, publique no GitHub quando aplicavel e reporte o aviso ao final.`;
         }
-        deepseekNotice = `[AVISO DEEPSEEK]: A consulta automatica ao DeepSeek Web falhou (${reason}). Log salvo em ${planPath}. NAO pare por isso: siga ${REGRAS_PATH}, avance o desenvolvimento por etapas concretas, faca QA tecnico + revisao final no DeepSeek antes de entregar, publique no GitHub e reporte o aviso ao final.`;
       }
     }
 
