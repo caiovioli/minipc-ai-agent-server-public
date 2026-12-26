@@ -1401,10 +1401,15 @@ const server = http.createServer(async (req, res) => {
     const awaitingFast = (isFastMode && !isInternalUtility && lastMsg?.role === 'user' && !immediateExecRequested && isFastConfirmation(cleanObjective))
       ? findFastStateByStage('awaiting_confirmation', activeSessionKey)
       : null;
-    const resumedRoadmap = (!isFastMode && isContinuePrompt(cleanObjective)) ? findLatestActiveRoadmap() : null;
+    const anyActiveFastOnContinue = (isFastMode && !isInternalUtility && lastMsg?.role === 'user' && !awaitingFast && isContinuePrompt(cleanObjective))
+      ? (findFastStateByStage('executing', activeSessionKey) || findFastStateByStage('preparing_files', activeSessionKey))
+      : null;
+    const resumedRoadmap = ((!isFastMode || (!awaitingFast && !anyActiveFastOnContinue)) && isContinuePrompt(cleanObjective)) ? findLatestActiveRoadmap() : null;
     const effectiveObjective = awaitingFast?.state?.objective
       ? String(awaitingFast.state.objective)
-      : (resumedRoadmap?.state?.objective ? String(resumedRoadmap.state.objective) : cleanObjective);
+      : (anyActiveFastOnContinue?.state?.objective
+          ? String(anyActiveFastOnContinue.state.objective)
+          : (resumedRoadmap?.state?.objective ? String(resumedRoadmap.state.objective) : cleanObjective));
     let deepseekNotice = '';
     let realPipelineLines = [];
     let realDownloadLinks = [];
@@ -1429,16 +1434,17 @@ const server = http.createServer(async (req, res) => {
       if (slug) lastActiveConvSlug = slug;
       return slug || lastActiveConvSlug || 'conversa-jarvis';
     };
-    let convSlug = awaitingFast?.slug || resumedRoadmap?.slug || extractConversationSlug(body, lastUserRaw, effectiveObjective, lastMsg?.role === 'tool');
+    let convSlug = awaitingFast?.slug || anyActiveFastOnContinue?.slug || resumedRoadmap?.slug || extractConversationSlug(body, lastUserRaw, effectiveObjective, lastMsg?.role === 'tool');
     if (awaitingFast?.slug) lastActiveConvSlug = awaitingFast.slug;
+    else if (anyActiveFastOnContinue?.slug) lastActiveConvSlug = anyActiveFastOnContinue.slug;
     else if (resumedRoadmap?.slug) lastActiveConvSlug = resumedRoadmap.slug;
-    const executingFast = isFastMode ? (awaitingFast ? null : findFastStateByStage('executing', activeSessionKey, convSlug)) : null;
-    const preparingFast = isFastMode ? (awaitingFast || executingFast ? null : findFastStateByStage('preparing_files', activeSessionKey, convSlug)) : null;
+    const executingFast = isFastMode ? (awaitingFast ? null : (anyActiveFastOnContinue?.state?.stage === 'executing' ? anyActiveFastOnContinue : findFastStateByStage('executing', activeSessionKey, convSlug))) : null;
+    const preparingFast = isFastMode ? (awaitingFast || executingFast ? null : (anyActiveFastOnContinue?.state?.stage === 'preparing_files' ? anyActiveFastOnContinue : findFastStateByStage('preparing_files', activeSessionKey, convSlug))) : null;
     const fastStage = !isFastMode
       ? ''
-      : ((awaitingFast || immediateExecRequested || ((lastMsg?.role === 'tool' || lastMsg?.role !== 'user') && executingFast))
+      : ((awaitingFast || immediateExecRequested || ((lastMsg?.role === 'tool' || lastMsg?.role !== 'user' || anyActiveFastOnContinue?.state?.stage === 'executing') && executingFast))
           ? 'executing'
-          : (((lastMsg?.role === 'tool' || lastMsg?.role !== 'user') && preparingFast) ? 'preparing_files' : 'awaiting_confirmation'));
+          : (((lastMsg?.role === 'tool' || lastMsg?.role !== 'user' || anyActiveFastOnContinue?.state?.stage === 'preparing_files') && preparingFast) ? 'preparing_files' : 'awaiting_confirmation'));
 
     const buildConversationTranscript = (allMsgs) => {
       const lines = [];
@@ -2225,7 +2231,7 @@ const server = http.createServer(async (req, res) => {
         content: isFastMode
           ? (fastStage === 'awaiting_confirmation'
               ? 'SEPARACAO DE PAPEIS: O DeepSeek Web e APENAS consultor de texto no navegador — ele NAO tem PowerShell e NAO executa comandos; quem executa comandos no PowerShell e VOCE (OpenClaw via exec/write/edit). MODO JARVIS-FAST (ETAPA 1 — ROADMAP E CONFIRMACAO): NAO execute ferramentas (write/edit/exec). Apresente o Roadmap completo elaborado para o objetivo do usuario, informe que o checkpoint foi salvo no GitHub e peca confirmacao explicita usando o emoji ❓ (NUNCA use ✅ quando estiver esperando resposta do usuario).'
-              : 'SEPARACAO DE PAPEIS: O DeepSeek Web e APENAS consultor de texto no navegador — ele NAO tem PowerShell e NAO executa comandos; quem executa TODOS os comandos no PowerShell e VOCE (OpenClaw via exec/write/edit). NUNCA mande o DeepSeek executar comandos. Use o emoji ❓ sempre que precisar de resposta do usuario (NUNCA ✅ em perguntas). PROTOCOLO DE BACKUP DUPLO + REVERSAO FACIL (OBRIGATORIO): Antes de editar QUALQUER arquivo existente (local ou VPS), rode "C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\preedit-backup.mjs local|vps \"<arquivo>\"" — ele salva .bak, envia ao repo caiovioli/jarvis-preedit-backups e gera revert-latest.ps1 em reverts/ para voce reverter em 1 linha sem precisar de IA complexa. MODO JARVIS-FAST (ETAPA 2 — EXECUCAO + GITHUB + AUDITORIA): Execute objetivamente os passos do roadmap aprovado usando write/edit/exec simples em 1 linha (sem $VAR, |, ||, &&, ; ou 2>&1 — nem | dentro de --jq). NUNCA diga "nao consigo" antes de testar comandos simples de diagnostico (gh auth status, --help, endpoints user/... em vez de repos/... se der 403). Apos concluir, o sistema atualizara o GitHub e enviara os resultados ao DeepSeek para auditoria final.')
+              : 'SEPARACAO DE PAPEIS: O DeepSeek Web e APENAS consultor de texto no navegador — ele NAO tem PowerShell e NAO executa comandos; quem executa TODOS os comandos no PowerShell e VOCE (OpenClaw via exec/write/edit). NUNCA mande o DeepSeek executar comandos. REGRA ANTI-AMNESIA: NUNCA pergunte "qual tarefa continuar" se houver objetivo/historico na conversa — retome diretamente do ponto onde parou. Use o emoji ❓ sempre que precisar de resposta do usuario (NUNCA ✅ em perguntas). PROTOCOLO DE BACKUP DUPLO + REVERSAO FACIL (OBRIGATORIO): Antes de editar QUALQUER arquivo existente (local ou VPS), rode "C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\preedit-backup.mjs local|vps \"<arquivo>\"" — ele salva .bak, envia ao repo caiovioli/jarvis-preedit-backups e gera revert-latest.ps1 em reverts/ para voce reverter em 1 linha sem precisar de IA complexa. MODO JARVIS-FAST (ETAPA 2 — EXECUCAO + GITHUB + AUDITORIA): Execute objetivamente os passos do roadmap aprovado usando write/edit/exec simples em 1 linha (sem $VAR, |, ||, &&, ; ou 2>&1 — nem | dentro de --jq). NUNCA diga "nao consigo" antes de testar comandos simples de diagnostico (gh auth status, --help, endpoints user/... em vez de repos/... se der 403). Apos concluir, o sistema atualizara o GitHub e enviara os resultados ao DeepSeek para auditoria final.')
           : [
               'SEPARACAO DE PAPEIS: O DeepSeek Web e APENAS consultor/auditor de texto no navegador — ele NAO tem PowerShell e NAO executa comandos; quem executa TODOS os comandos no PowerShell e VOCE (OpenClaw via exec/write/edit). NUNCA mande o DeepSeek executar comandos.',
               'PROTOCOLO DE BACKUP DUPLO + REVERSAO FACIL (OBRIGATORIO): Antes de editar QUALQUER arquivo existente (local ou VPS), rode "C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\preedit-backup.mjs local|vps \"<arquivo>\"" — ele gera revert-latest.ps1 para reversao imediata pela IA local.',
