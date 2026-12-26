@@ -37,7 +37,7 @@ let lastAvellModelLoaded = '';
 let deepseekBusyUntil = 0;
 let deepseekBusyTimer = null;
 let deepseekBusyCount = 0;
-const MAX_DEEPSEEK_BUSY_RETRIES = 6;
+const MAX_DEEPSEEK_BUSY_RETRIES = 10;
 let forceDeepSeekNewChatNext = false;
 let lastBusyDeepSeekPrompt = '';
 const hermesFailoverCache = new Map();
@@ -1513,17 +1513,18 @@ const server = http.createServer(async (req, res) => {
       deepseekBusyCount++;
       if (failedPrompt) lastBusyDeepSeekPrompt = String(failedPrompt).slice(0, 600);
       if (deepseekBusyCount > MAX_DEEPSEEK_BUSY_RETRIES) {
-        const stopMsg = `🔴 **DeepSeek Web permaneceu em "Server Busy" após ${MAX_DEEPSEEK_BUSY_RETRIES} tentativas (60 min).** Pausado definitivamente para poupar recursos — envie \`continue até o final\` quando quiser tentar novamente.`;
+        const stopMsg = `🔴 **DeepSeek Web permaneceu em "Server Busy" após ${MAX_DEEPSEEK_BUSY_RETRIES} tentativas progressivas.** Pausado para poupar recursos — envie \`continue até o final\` quando quiser tentar novamente.`;
         logEvent('', '', 'warn', stopMsg);
         injectUiStatus(stopMsg);
         deepseekBusyCount = 0;
         return stopMsg;
       }
-      const waitMs = 10 * 60 * 1000;
+      const waitMins = deepseekBusyCount; // Escala progressiva: 1 min, 2 min, 3 min... (+1 min por falha)
+      const waitMs = waitMins * 60 * 1000;
       deepseekBusyUntil = Date.now() + waitMs;
       forceDeepSeekNewChatNext = true;
       const resumeAt = new Date(deepseekBusyUntil).toLocaleTimeString('pt-BR', { hour12: false });
-      const msg = `⏸️ **DeepSeek Web em "Server Busy"** (tentativa ${deepseekBusyCount}/${MAX_DEEPSEEK_BUSY_RETRIES}: ${reasonTxt}). Poupando recursos por **10 minutos**; retomada automática agendada para **${resumeAt}** em nova conversa (\`--new\`).`;
+      const msg = `⏸️ **DeepSeek Web em "Server Busy"** (tentativa ${deepseekBusyCount}/${MAX_DEEPSEEK_BUSY_RETRIES}: ${reasonTxt}). Poupando recursos por **${waitMins} minuto(s)**; retomada automática agendada para **${resumeAt}** em nova conversa (\`--new\`).`;
       logEvent('', '', 'warn', msg);
       injectUiStatus(msg);
       if (!deepseekBusyTimer && activeSessionKey) {
