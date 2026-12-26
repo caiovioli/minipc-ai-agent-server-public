@@ -1178,7 +1178,7 @@ const server = http.createServer(async (req, res) => {
       .replace(/(ghp_|gho_|ghu_|ghs_|github_pat_|gsk_|nvapi-|cfut_|AIza|sk-|xox[bp]-)[A-Za-z0-9_\-]{8,}/g, '$1***REDACTED***')
       .replace(/(Bearer\s+)[A-Za-z0-9._\-]{10,}/gi, '$1***REDACTED***')
       .replace(/(rcon_password\s+)("?)([^"\r\n\s]{4,})\2/gi, '$1$2***REDACTED***$2')
-      .replace(/(PASSWORD|TOKEN|KEY|SECRET|PASS|SENHA)\s*([=:])\s*([^\s"'`]{6,})/gi, '$1$2***REDACTED***');
+      .replace(/\b([A-Z0-9_]*(?:PASSWORD|TOKEN|API_KEY|SECRET|PASS|SENHA))\s*([=:])\s*(?!path\.join|process\.env|Join-Path)([^\s"'`]{6,})/gi, '$1$2***REDACTED***');
     const headerSessionKey = String(req.headers['x-openclaw-session-key'] || '').trim();
     const sessionKeyMatch = String(lastUserRaw || '').match(/"sessionKey"\s*:\s*"([^"]+)"/i);
     if (headerSessionKey) lastActiveSessionKey = headerSessionKey;
