@@ -34,11 +34,11 @@ try {
 const kiloModels = [
   modelSpec("nvidia/nemotron-3.5-super-vl:free", ["chat", "large", "tools", "reasoning", "vision"], 1000000),
   modelSpec("z-ai/glm-5.3:free", ["chat", "tools", "reasoning"], 1048576),
-  modelSpec("nvidia/nemotron-3.5-lightning:free", ["chat", "fast", "tools", "reasoning"], 1000000),
-  modelSpec("upstage/solar-mini-4-5-free", ["chat", "small", "fast", "tools", "reasoning"], 524288),
+  modelSpec("nvidia/nemotron-3.5-lightning:free", ["chat", "fast", "reasoning"], 1000000),
+  modelSpec("upstage/solar-mini-4-5-free", ["chat", "small", "fast", "reasoning"], 524288),
   modelSpec("recursive/flint-v1.1:free", ["chat", "tools", "reasoning"], 262144),
   modelSpec("kilo-auto/free", ["chat", "tools", "reasoning"], 256000),
-  modelSpec("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", ["chat", "small", "fast", "tools", "reasoning", "vision"], 256000),
+  modelSpec("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", ["chat", "small", "fast", "reasoning", "vision"], 256000),
   modelSpec("nvidia/nemotron-3-ultra-550b-a55b:free", ["chat", "large", "tools", "reasoning"], 1000000),
 ];
 const kiloProvider = new Kilo(null, {
@@ -54,7 +54,7 @@ const ovhModels = [
   modelSpec("DeepSeek-V4.1-Flash-1017", ["chat", "tools", "reasoning"], 1048576),
   modelSpec("Qwen3.8-27B", ["chat", "tools", "reasoning"], 262144),
   modelSpec("gpt-oss-120b", ["chat", "large", "tools", "reasoning"], 131072),
-  modelSpec("gpt-oss-20b", ["chat", "small", "fast", "tools", "reasoning"], 131072),
+  modelSpec("gpt-oss-20b", ["chat", "small", "fast", "reasoning"], 131072),
   modelSpec("Qwen3.6-27B", ["chat", "tools", "reasoning"], 262144),
 ];
 const ovhProvider = new OVHcloud({

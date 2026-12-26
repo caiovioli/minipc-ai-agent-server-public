@@ -857,6 +857,7 @@ const server = http.createServer(async (req, res) => {
     // Strip OpenClaw runtime/metadata wrappers to extract the real human prompt
     const extractHumanObjective = (txt) => {
       let s = fixMojibake(String(txt || ''));
+      s = s.replace(/Write the context checkpoint for this session[\s\S]*$/gi, ' ');
       s = s.replace(/\[[A-Za-z]{3}\s+\d{4}-\d{2}-\d{2}[^\]]*\]\s*(?:Conversation info:\s*(?:⟦openclaw:ctx⟧\s*)?)?/gi, ' ');
       s = s.replace(/##\s*Tooling[\s\S]*?(?=##\s*(?!Tooling|UI Presentation|Deferred)|$)/gi, ' ');
       s = s.replace(/###\s*Deferred Tool Schemas[\s\S]*?(?=##\s*|$)/gi, ' ');
@@ -891,7 +892,7 @@ const server = http.createServer(async (req, res) => {
             }
             return { file: p, mtime: fs.statSync(p).mtimeMs, state: st, slug: st?.convSlug || f.replace(/-roadmap\.json$/, '') };
           })
-          .filter(x => x.slug && !/^continue\b/i.test(x.slug) && !/^tooling-/i.test(x.slug) && !/^write-the-context-checkpoint/i.test(x.slug))
+          .filter(x => x.slug && !/^continue\b/i.test(x.slug) && !/^tooling-/i.test(x.slug) && !/^write-the-context-checkpoint/i.test(x.slug) && !/write the context checkpoint|budget:\s*\d+\s*tokens/i.test(x.state?.objective || ''))
           .sort((a, b) => b.mtime - a.mtime);
         const incomplete = files.find(x => !x.state?.auditDone || (Number(x.state?.currentStep || 1) < Number(x.state?.totalSteps || 1)));
         return incomplete || files[0] || null;
@@ -1237,9 +1238,9 @@ const server = http.createServer(async (req, res) => {
           if (fs.existsSync(REGRAS_PATH)) dsArgs.push('--file', REGRAS_PATH);
           dsArgs.push('--file', handoffPath);
           if (fs.existsSync(roadmapMdPath)) dsArgs.push('--file', roadmapMdPath);
-          for (const pf of projectFiles.slice(0, 2)) dsArgs.push('--file', pf);
+          for (const pf of projectFiles.slice(0, 4)) dsArgs.push('--file', pf);
         }
-        dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}". Seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, sem textao nem varios blocos pequenos): forneca apenas a acao exata para tool write/edit ou 1 comando simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
+        dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}". Priorize QUALIDADE MAXIMA (10/10), eficiencia e precisao: para arquivos novos ou edicoes grandes, forneca o codigo completo e bem estruturado para write/edit (e mantenha comandos exec sempre em 1 linha simples sem $VAR/if/loops/heredoc).`);
         const dsStarted = Date.now();
         const { stdout: dsOut } = await withLiveHeartbeat(
           `DeepSeek Web (Passo ${activeStep}/${totalSteps})`,
@@ -1287,7 +1288,7 @@ const server = http.createServer(async (req, res) => {
             '[METRICAS_REAIS_JARVIS - ETAPAS JA EXECUTADAS]:',
             pipelineChecklist,
             '',
-            dsPlan.slice(0, 12000),
+            dsPlan.slice(0, 16000),
             '',
             `INSTRUCAO ANTI-PARADA E ROADMAP RECURSIVO: NAO pare diante de erros ou respostas incompletas. Para TUDO o que for fazer, elabore Roadmap Recursivo multi-nivel (Macro-Fases -> Sub-etapas -> Micro-passos atomicos 1 -> 1.1 -> 1.1.1) e avance um micro-passo por vez com edicoes cirurgicas localizadas. Crie/clone novos projetos sempre dentro de C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>. Leia ${workspacePlanPath} se precisar ver o restante.`,
             `EXIBICAO OBRIGATORIA NA RESPOSTA AO USUARIO: Alem da resposta principal, SEMPRE inclua no final usando emojis com cores (🟢 concluido, 🟡 parcial/em andamento, 🔵 informativo, 🔴 falha contornada, ⚪ pendente): (1) "## 🗺️ Roteiro e Etapas Executadas" copiando [METRICAS_REAIS_JARVIS] e acrescentando as etapas que voce executou com qual IA/modelo e tempo aproximado (Execucao, Auditoria, GitHub); (2) "## 🚀 Roadmap de Execucao" detalhado com todas as etapas fragmentadas do objetivo, emoji de cor, IA usada e tempo; (3) "## 📦 Arquivos Gerados" com links clicaveis [Baixar <nome>](url) de [LINKS DE DOWNLOAD NA CONVERSA] e GitHub.`,
@@ -1349,7 +1350,7 @@ const server = http.createServer(async (req, res) => {
             appendLearningToRegras(`BLOQUEIO: ${firstErrLine.slice(0, 100)} -> CONTORNO: ${contornoLine.replace(/^\s*[-*]\s*/, '').slice(0, 110)}`);
           }
           if (recPlan) {
-            deepseekNotice = `[EXEC LOG]: ${execLogPath}\n[NOVOS PASSOS DEEPSEEK]: ${recPath}\n\n${recPlan.slice(0, 3500)}\n\nGARANTIA ANTI-PARADA: NAO interrompa o trabalho por este erro. Interprete o que ja foi entregue, aplique o contorno acima (ou avance para a proxima etapa viavel do roadmap) e continue ate concluir.`;
+            deepseekNotice = `[EXEC LOG]: ${execLogPath}\n[NOVOS PASSOS DEEPSEEK]: ${recPath}\n\n${recPlan.slice(0, 16000)}\n\nGARANTIA ANTI-PARADA: NAO interrompa o trabalho por este erro. Interprete o que ja foi entregue, aplique o contorno acima (ou avance para a proxima etapa viavel do roadmap) e continue ate concluir.`;
           }
         } catch (recErr) {
           logEvent('', '', 'warn', `[DEEPSEEK_RECOVERY_ERROR] ${String(recErr?.message || recErr).slice(0, 180)}`);
@@ -1419,9 +1420,9 @@ const server = http.createServer(async (req, res) => {
                   }
                 }
               } catch {}
-              const attachedEdited = [...editedFiles].slice(0, 2);
+              const attachedEdited = [...editedFiles].slice(0, 4);
               for (const ef of attachedEdited) stepArgs.push('--file', ef);
-              stepArgs.push(`Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Passo ${st.currentStep}/${st.totalSteps} concluido (checkpoint salvo no GitHub). Anexados: log PS/tool (${path.basename(execLogPath)}) e arquivos atuais (${attachedEdited.map(x => path.basename(x)).join(', ') || 'nenhum'}). Para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}", seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, apenas 1-2 acoes write/edit ou comando simples de 1 linha sem $VAR/if/loops/heredoc).`);
+              stepArgs.push(`Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Passo ${st.currentStep}/${st.totalSteps} concluido (checkpoint salvo no GitHub). Anexados: log PS/tool (${path.basename(execLogPath)}) e arquivos atuais (${attachedEdited.map(x => path.basename(x)).join(', ') || 'nenhum'}). Para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}", priorize QUALIDADE MAXIMA (10/10), eficiencia e precisao: forneca o codigo completo/cirurgico para write/edit (e mantenha comandos exec sempre em 1 linha sem $VAR/if/loops/heredoc).`);
               const tSt0 = Date.now();
               const { stdout: stOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', stepArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024 }));
               const stSec = ((Date.now() - tSt0) / 1000).toFixed(1);
@@ -1432,7 +1433,7 @@ const server = http.createServer(async (req, res) => {
               st.updatedAt = new Date().toISOString();
               fs.writeFileSync(rmStateFile, JSON.stringify(st, null, 2), 'utf8');
               if (stPlan) {
-                deepseekNotice = `[PASSO ${nextStep}/${st.totalSteps} DO ROADMAP (${stSec}s)]: ${stepPath}\n\n${stPlan.slice(0, 6000)}\n\nExecute agora este Passo ${nextStep}/${st.totalSteps} com edicoes cirurgicas.`;
+                deepseekNotice = `[PASSO ${nextStep}/${st.totalSteps} DO ROADMAP (${stSec}s)]: ${stepPath}\n\n${stPlan.slice(0, 16000)}\n\nExecute agora este Passo ${nextStep}/${st.totalSteps} com qualidade maxima (10/10).`;
               }
             }
           }
@@ -1643,6 +1644,11 @@ const server = http.createServer(async (req, res) => {
                           if (st.auditCycles >= 10) st.auditDone = true;
                           fs.writeFileSync(rmStateFile, JSON.stringify(st, null, 2), 'utf8');
                           emitProgress(`🟢 **Auditoria concluída** (Ciclo ${st.auditCycles}/10 | Mínimo ${minScore}/10, ${revSec}s)\n${renderLiveRoadmap(st.steps || [], st.auditDone ? st.totalSteps : Math.max(0, st.totalSteps - 1), st.auditDone ? 0 : st.totalSteps, st.auditDone ? 'Aprovado (>9/10)!' : `Ciclo ${st.auditCycles}/10 — precisa >9/10 em todos os quesitos`)}`);
+                          if (!passedSecret9 && st.auditCycles < 10 && retryFn) {
+                            const auditNudge = `AUDITORIA SECRETA REPROVADA (Ciclo ${st.auditCycles}/10, menor nota=${minScore}/10 <= 9/10). Aplique AGORA via edit/write todas as melhorias apontadas abaixo em ${auditTargets[0]} para superar 9/10 em todos os 8 quesitos:\n\n${revTxt.slice(0, 4000)}`;
+                            const retriedAudit = await retryFn(st, auditNudge);
+                            if (retriedAudit) return;
+                          }
                         }
                       } finally { clearInterval(auditKeep); }
                     }
@@ -1679,10 +1685,10 @@ const server = http.createServer(async (req, res) => {
         return res.end();
       };
 
-      const makeAutoContinueRetry = (baseMsgs, skipModel = '') => async (rmSt) => {
+      const makeAutoContinueRetry = (baseMsgs, skipModel = '') => async (rmSt, customNudge = '') => {
         const nudge = {
           role: 'system',
-          content: `CONTINUACAO AUTOMATICA OBRIGATORIA (NAO PARE NEM RESPONDA SO TEXTO): Voce esta no Passo ${rmSt.currentStep}/${rmSt.totalSteps} (${rmSt.convSlug}). Emita AGORA uma chamada de ferramenta nativa (write, edit ou exec) para executar este passo e avancar ate a auditoria final.`
+          content: customNudge || `CONTINUACAO AUTOMATICA OBRIGATORIA (NAO PARE NEM RESPONDA SO TEXTO): Voce esta no Passo ${rmSt.currentStep}/${rmSt.totalSteps} (${rmSt.convSlug}). Emita AGORA uma chamada de ferramenta nativa (write, edit ou exec) para executar este passo e avancar ate a auditoria final.`
         };
         const retryMsgs = [...baseMsgs.slice(-6), nudge];
         try {
