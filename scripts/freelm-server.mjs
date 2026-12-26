@@ -42,7 +42,7 @@ const kiloModels = [
   modelSpec("nvidia/nemotron-3-ultra-550b-a55b:free", ["chat", "large", "tools", "reasoning"], 1000000),
 ];
 const kiloProvider = new Kilo(null, {
-  priority: 50,
+  priority: 10,
   discover: false,
   freeOnly: true,
   models: kiloModels,
@@ -58,7 +58,7 @@ const ovhModels = [
   modelSpec("Qwen3.6-27B", ["chat", "tools", "reasoning"], 262144),
 ];
 const ovhProvider = new OVHcloud({
-  priority: 60,
+  priority: 25,
   discover: false,
   models: ovhModels,
 });
@@ -86,7 +86,7 @@ function scheduleKeylessRecovery(providerName, keyObj) {
 
 const llm = new FreeLLM(providers, {
   strategy: "smart",
-  hedge: 8,
+  hedge: 4,
   wait: true,
   maxWait: 12,
   maxAttempts: 8,
