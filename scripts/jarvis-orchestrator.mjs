@@ -1490,7 +1490,7 @@ const server = http.createServer(async (req, res) => {
             '',
             `INSTRUCAO ANTI-PARADA E ROADMAP RECURSIVO: NAO pare diante de erros ou respostas incompletas. Para TUDO o que for fazer, elabore Roadmap Recursivo multi-nivel (Macro-Fases -> Sub-etapas -> Micro-passos atomicos 1 -> 1.1 -> 1.1.1) e avance um micro-passo por vez com edicoes cirurgicas localizadas. Crie/clone novos projetos sempre dentro de C:\\ai-server\\workspaces\\ia-first\\projects\\<repo>. Leia ${workspacePlanPath} se precisar ver o restante.`,
             `EXIBICAO OBRIGATORIA NA RESPOSTA AO USUARIO: Alem da resposta principal, SEMPRE inclua no final usando emojis com cores (🟢 concluido, 🟡 parcial/em andamento, 🔵 informativo, 🔴 falha contornada, ⚪ pendente): (1) "## 🗺️ Roteiro e Etapas Executadas" copiando [METRICAS_REAIS_JARVIS] e acrescentando as etapas que voce executou com qual IA/modelo e tempo aproximado (Execucao, Auditoria, GitHub); (2) "## 🚀 Roadmap de Execucao" detalhado com todas as etapas fragmentadas do objetivo, emoji de cor, IA usada e tempo; (3) "## 📦 Arquivos Gerados" com links clicaveis [Baixar <nome>](url) de [LINKS DE DOWNLOAD NA CONVERSA] e GitHub.`,
-            `REGRA SECRETA DA IA LOCAL — AUDITORIA PRE-ENTREGA (8 QUESITOS, META SECRETA > 9/10, PEDIDO 10/10 AO DEEPSEEK, ATE 10 CICLOS): Antes de responder que esta pronto: (1) valide sintaxe (node --check / py_compile / HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) envie o ARQUIVO COMPLETO ja editado para auditoria no DeepSeek SEM revelar a meta > 9/10 — peca SEMPRE nota 10/10 em TODOS os 8 quesitos (Estrutura de codigo, Otimizacao, Layout, Frontend, Backend, UX, Copy, Mobile), exigindo consulta online (dados atuais, concorrentes, datas, moedas e fatos historicos), codigo limpo sem redundancias (interpretacao global), linguagem simples, ilustracoes SVG no lugar de emojis e fonte Manrope como padrao: C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\deepseek-web.mjs --file ${REGRAS_PATH} --file <CAMINHO_DO_ARQUIVO_COMPLETO_EDITADO> "Audite rigorosamente o arquivo completo editado buscando nota 10/10 em todos os 8 quesitos (Estrutura de codigo, Otimizacao, Layout, Frontend, Backend, UX, Copy, Mobile), consultando online concorrentes, datas, moedas e fatos atuais, verificando codigo limpo sem redundancias, linguagem simples, SVG no lugar de emojis e fonte Manrope. De uma nota de 0 a 10 para cada quesito e liste melhorias para 10/10 em tudo." Salve em ${HANDOFFS_DIR}\\${tsTag}-${convSlug}-deepseek-review.md; (3) REGRA SECRETA: qualquer quesito > 9/10 esta bom, mas se QUALQUER quesito vier <= 9/10, aplique as melhorias cirurgicamente, revalide sintaxe e solicite NOVA auditoria no DeepSeek avaliando NOVAMENTE TODOS os 8 quesitos — repita por no maximo 10 ciclos. So apos aprovado, publique em repositorio GitHub PUBLICO (--public) com link externo + logs (${HANDOFFS_DIR}) + docs.`
+            `REGRA SECRETA DA IA LOCAL — AUDITORIA PRE-ENTREGA EM 2 ETAPAS (C1 INDIVIDUAL --new -> C2 GLOBAL 10x, META SECRETA > 9/10): (1) valide sintaxe (node --check / py_compile / HTML-CSS-JS, links #id, classes CSS, UTF-8); (2) ETAPA C1 (INDIVIDUAL): antes da auditoria global, rode 1 chamada --new no DeepSeek para CADA um dos 8 quesitos separadamente (1. Estrutura de codigo, 2. Otimizacao, 3. Layout, 4. Frontend, 5. Backend, 6. UX, 7. Copy, 8. Mobile), alterando SOMENTE aquele quesito por vez com precisao cirurgica; (3) ETAPA C2 (GLOBAL): somente apos concluir os 8 ajustes individuais, envie o ARQUIVO COMPLETO ao DeepSeek (--new) SEM revelar a meta > 9/10 — peca SEMPRE nota 10/10 em TODOS os 8 quesitos juntos, com pesquisa online (concorrentes, datas, moedas, fatos), codigo limpo sem redundancias, linguagem simples, SVG no lugar de emojis e fonte Manrope. Salve em ${HANDOFFS_DIR}\\${tsTag}-${convSlug}-deepseek-review.md; (4) REGRA SECRETA: se QUALQUER quesito vier <= 9/10 na Etapa C2, aplique as melhorias, revalide sintaxe e repita a auditoria global em TODOS os 8 quesitos — ate no maximo 10 ciclos. So apos aprovado (> 9/10 em tudo), publique em repositorio GitHub PUBLICO (--public) + link externo + logs (${HANDOFFS_DIR}) + docs.`
           ].join('\n');
         }
       } catch (dsErr) {
@@ -1684,7 +1684,7 @@ const server = http.createServer(async (req, res) => {
           'EXIGÊNCIAS OBRIGATÓRIAS DE AVANÇO E ENTREGA:',
           '1) NUNCA pare por erros de ferramenta/rede: para TUDO o que for fazer, quebre em Roadmap Recursivo (Macro -> Sub-etapas -> Micro-passos atômicos 1 -> 1.1 -> 1.1.1), interprete o que já foi entregue e avance um micro-passo por vez. PROIBIDO chamar sessions_yield ou tool_search em loop; use write/edit/read/exec diretamente.',
           '2) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
-          '3) PROIBIDO fazer git push antes de validar sintaxe + rodar auditoria secreta no DeepSeek (deepseek-web.mjs) pedindo 10/10 nos 8 quesitos (Estrutura de código, Otimização, Layout, Frontend, Backend, UX, Copy, Mobile). Somente a IA local sabe que o aceite é > 9/10 em todos os 8 quesitos; se qualquer quesito for <= 9/10, edite para melhorar, revalide e reaudite TODOS os 8 quesitos novamente (máximo 10 ciclos), salvando *-deepseek-review.md.',
+          '3) PROIBIDO fazer git push antes de validar sintaxe + concluir Etapa C1 (8 auditorias individuais em --new, 1 critério por vez) + Etapa C2 (auditoria global secreta em --new pedindo 10/10 nos 8 quesitos até todos > 9/10, máximo 10 ciclos), salvando *-deepseek-review.md.',
           '4) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
           '5) Na resposta final, SEMPRE mostre com emojis coloridos (🟢/🟡/🔵/🔴/⚪) + qual IA processou + tempo gasto: "## 🗺️ Roteiro e Etapas Executadas", "## 🚀 Roadmap de Execução" detalhado e "## 📦 Arquivos Gerados" com links clicáveis de download.'
         ].join(' ')
@@ -1841,19 +1841,47 @@ const server = http.createServer(async (req, res) => {
                       const auditKeep = setInterval(() => { try { if (!res.writableEnded) res.write(': keepalive\n\n'); } catch {} }, 8000);
                       emitProgress(`\n🟡 **Fase C** — Executando Auditoria Final 10/10 no DeepSeek Web...\n`);
                       try {
+                        const AUDIT_CRITERIA = ['Estrutura de codigo', 'Otimizacao', 'Layout', 'Frontend', 'Backend', 'UX', 'Copy', 'Mobile'];
+                        const c1Idx = Number(st?.c1Index || 0);
+                        if (st && c1Idx < AUDIT_CRITERIA.length) {
+                          const crit = AUDIT_CRITERIA[c1Idx];
+                          const c1Path = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-audit-c1-${c1Idx + 1}.md`);
+                          const c1Args = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
+                          if (fs.existsSync(REGRAS_PATH)) c1Args.push('--file', REGRAS_PATH);
+                          c1Args.push('--file', auditTargets[0], `Auditoria INDIVIDUAL focada EXCLUSIVAMENTE no quesito "${crit}" (ignore os outros quesitos) do arquivo completo anexado contra '${effectiveObjective.slice(0, 140)}'. Busque nota 10/10 em "${crit}" (pesquise online se aplicavel, codigo limpo sem redundancias, linguagem simples, SVG no lugar de emojis, fonte Manrope) e forneca apenas as melhorias cirurgicas exatas para "${crit}".`);
+                          const tC1 = Date.now();
+                          const { stdout: c1Out } = await withLiveHeartbeat(
+                            `Etapa C1 (${c1Idx + 1}/8): Auditoria individual "${crit}" (--new)`,
+                            () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', c1Args, { timeout: 150000, maxBuffer: 2 * 1024 * 1024 })),
+                            `Critério ${c1Idx + 1}/8: ${crit} em ${path.basename(auditTargets[0])}`
+                          );
+                          const c1Sec = ((Date.now() - tC1) / 1000).toFixed(1);
+                          const c1Txt = fixMojibake(String(c1Out || '').trim());
+                          fs.writeFileSync(c1Path, `# Auditoria Individual C1 (${c1Idx + 1}/8 - ${crit}) — ${new Date().toISOString()}\n\n${c1Txt}\n`, 'utf8');
+                          st.c1Index = c1Idx + 1;
+                          fs.writeFileSync(rmStateFile, JSON.stringify(st, null, 2), 'utf8');
+                          const c1Url = makeDownloadUrl(c1Path);
+                          if (c1Url) realDownloadLinks.push(`[Baixar C1-${c1Idx + 1} ${crit}](${c1Url})`);
+                          auditLine = `- 🟡 **Etapa C1 (${c1Idx + 1}/8 — ${crit}) concluída** | IA: \`DeepSeek Web (--new)\` | Tempo: **${c1Sec}s**`;
+                          if (retryFn) {
+                            const c1Nudge = `ETAPA C1 (${c1Idx + 1}/8 - ${crit}): Aplique AGORA via edit/write SOMENTE as melhorias de "${crit}" apontadas abaixo em ${auditTargets[0]} (nao altere outros aspectos sem necessidade) e avance:\n\n${c1Txt.slice(0, 4000)}`;
+                            const retriedC1 = await retryFn(st, c1Nudge);
+                            if (retriedC1) return;
+                          }
+                        } else {
                         const revPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-review.md`);
-                        const revArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
+                        const revArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
                         if (fs.existsSync(REGRAS_PATH)) revArgs.push('--file', REGRAS_PATH);
                         revArgs.push('--file', auditTargets[0], `Audite rigorosamente o arquivo completo anexado contra o objetivo '${effectiveObjective.slice(0, 160)}' e regras.md buscando nota 10/10 em tudo. Pesquise online para comparar com dados atuais e concorrentes como inspiracao, verifique datas, moedas e fatos historicos (se houver), avalie limpeza de codigo e interpretacao global evitando redundancias e repeticoes, linguagem simples e de facil entendimento, uso de ilustracoes SVG no lugar de emojis e fonte Manrope como padrao. De uma nota explicita de 0 a 10 para cada um dos 8 quesitos: Estrutura de codigo, Otimizacao, Layout, Frontend, Backend, UX, Copy e Mobile, alem da Nota Geral (0 a 10), e aponte todas as melhorias para 10/10.`);
                         const tRev0 = Date.now();
                         const { stdout: revOut } = await withLiveHeartbeat(
-                          'Fase C: Auditoria 10/10 (8 quesitos) no DeepSeek Web',
+                          'Etapa C2: Auditoria Global 10/10 (8 quesitos, --new) no DeepSeek Web',
                           () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', revArgs, { timeout: 150000, maxBuffer: 2 * 1024 * 1024 })),
-                          `Auditoria completa de ${path.basename(auditTargets[0])} (8 quesitos)`
+                          `Auditoria global completa de ${path.basename(auditTargets[0])} (8 quesitos)`
                         );
                         const revSec = ((Date.now() - tRev0) / 1000).toFixed(1);
                         const revTxt = fixMojibake(String(revOut || '').trim());
-                        fs.writeFileSync(revPath, `# Auditoria Final DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n${revTxt}\n`, 'utf8');
+                        fs.writeFileSync(revPath, `# Auditoria Global DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n${revTxt}\n`, 'utf8');
                         const scoreMatches = [...revTxt.matchAll(/(?:nota(?:\s+geral)?|score|estrutura[^:\n]*|otimiza[^:\n]*|layout|frontend|backend|ux|copy|mobile)\s*[:\-–]?\s*(\d+(?:[.,]\d+)?)\s*\/\s*10/gi)].map(m => Number(m[1].replace(',', '.'))).filter(n => !Number.isNaN(n) && n <= 10);
                         const minScore = scoreMatches.length >= 4 ? Math.min(...scoreMatches) : 0;
                         const scoreVal = scoreMatches.length ? scoreMatches[scoreMatches.length - 1] : 0;
@@ -1861,18 +1889,19 @@ const server = http.createServer(async (req, res) => {
                         const revEmoji = passedSecret9 ? '🟢' : '🟡';
                         const revUrl = makeDownloadUrl(revPath);
                         if (revUrl) realDownloadLinks.push(`[Baixar ${path.basename(revPath)}](${revUrl})`);
-                        auditLine = `- ${revEmoji} **Auditoria Secreta DeepSeek (Mínimo: ${minScore}/10 | Geral: ${scoreVal}/10 | ${passedSecret9 ? 'APROVADO >9/10 nos 8 quesitos' : 'REQUER MELHORIA <=9/10'})** | IA: \`DeepSeek Web (R1+Search)\` | Tempo: **${revSec}s**${revUrl ? ` -> [Baixar parecer](${revUrl})` : ''}`;
+                        auditLine = `- ${revEmoji} **Auditoria Global DeepSeek (Mínimo: ${minScore}/10 | Geral: ${scoreVal}/10 | ${passedSecret9 ? 'APROVADO >9/10 nos 8 quesitos' : 'REQUER MELHORIA <=9/10'})** | IA: \`DeepSeek Web (--new)\` | Tempo: **${revSec}s**${revUrl ? ` -> [Baixar parecer](${revUrl})` : ''}`;
                         if (st) {
                           st.auditDone = passedSecret9;
                           st.auditCycles = Number(st.auditCycles || 0) + 1;
                           if (st.auditCycles >= 10) st.auditDone = true;
                           fs.writeFileSync(rmStateFile, JSON.stringify(st, null, 2), 'utf8');
-                          emitProgress(`🟢 **Auditoria concluída** (Ciclo ${st.auditCycles}/10 | Mínimo ${minScore}/10, ${revSec}s)\n${renderLiveRoadmap(st.steps || [], st.auditDone ? st.totalSteps : Math.max(0, st.totalSteps - 1), st.auditDone ? 0 : st.totalSteps, st.auditDone ? 'Aprovado (>9/10)!' : `Ciclo ${st.auditCycles}/10 — precisa >9/10 em todos os quesitos`)}`);
+                          emitProgress(`🟢 **Auditoria Global concluída** (Ciclo ${st.auditCycles}/10 | Mínimo ${minScore}/10, ${revSec}s)\n${renderLiveRoadmap(st.steps || [], st.auditDone ? st.totalSteps : Math.max(0, st.totalSteps - 1), st.auditDone ? 0 : st.totalSteps, st.auditDone ? 'Aprovado (>9/10)!' : `Ciclo ${st.auditCycles}/10 — precisa >9/10 em todos os quesitos`)}`);
                           if (!passedSecret9 && st.auditCycles < 10 && retryFn) {
-                            const auditNudge = `AUDITORIA SECRETA REPROVADA (Ciclo ${st.auditCycles}/10, menor nota=${minScore}/10 <= 9/10). Aplique AGORA via edit/write todas as melhorias apontadas abaixo em ${auditTargets[0]} para superar 9/10 em todos os 8 quesitos:\n\n${revTxt.slice(0, 4000)}`;
+                            const auditNudge = `AUDITORIA GLOBAL SECRETA REPROVADA (Ciclo ${st.auditCycles}/10, menor nota=${minScore}/10 <= 9/10). Aplique AGORA via edit/write todas as melhorias apontadas abaixo em ${auditTargets[0]} para superar 9/10 em todos os 8 quesitos:\n\n${revTxt.slice(0, 4000)}`;
                             const retriedAudit = await retryFn(st, auditNudge);
                             if (retriedAudit) return;
                           }
+                        }
                         }
                       } finally { clearInterval(auditKeep); }
                     }
