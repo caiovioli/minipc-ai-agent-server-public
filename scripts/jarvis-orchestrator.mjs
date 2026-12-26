@@ -66,10 +66,12 @@ const getSessionGoalEntry = (sk) => {
   return goalsBySession[k] || (nid && goalsBySession[nid]) || null;
 };
 const getSessionGoal = (sk) => getSessionGoalEntry(sk)?.goal || '';
-const setSessionGoal = (sk, goalTxt, status = 'active') => {
+const setSessionGoal = (sk, goalTxt, status = 'active', infinite = null) => {
   const k = String(sk || '').trim() || 'default';
   const nid = normalizeSessionId(k);
-  const entry = { sessionKey: k, goal: String(goalTxt || '').trim(), status, nudges: 0, updatedAt: new Date().toISOString() };
+  const prev = getSessionGoalEntry(k);
+  const infFlag = infinite === null ? Boolean(prev?.infinite) : Boolean(infinite);
+  const entry = { sessionKey: k, goal: String(goalTxt || '').trim(), status, infinite: infFlag, nudges: 0, updatedAt: new Date().toISOString() };
   goalsBySession[k] = entry;
   if (nid) goalsBySession[nid] = entry;
   saveGoalsStore();
@@ -976,12 +978,19 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ ok: Boolean(entry?.goal), goal: entry || null }));
     }
-    if ((action === 'goal_set' || action === 'goal_clear') && req.method === 'POST') {
+    if ((action === 'goal_set' || action === 'goal_clear' || action === 'goal_toggle_infinite') && req.method === 'POST') {
       let bodyStr = '';
       for await (const ch of req) bodyStr += ch;
       const payload = JSON.parse(bodyStr || '{}');
       if (action === 'goal_clear') clearSessionGoal(payload.sessionKey);
-      else if (String(payload.goal || '').trim()) setSessionGoal(payload.sessionKey, payload.goal);
+      else if (action === 'goal_toggle_infinite') {
+        const cur = getSessionGoalEntry(payload.sessionKey);
+        const nextInf = typeof payload.infinite === 'boolean' ? payload.infinite : !Boolean(cur?.infinite);
+        if (cur?.goal) setSessionGoal(payload.sessionKey, cur.goal, cur.status || 'active', nextInf);
+        else setSessionGoal(payload.sessionKey, String(payload.goal || '').trim(), 'active', nextInf);
+      } else if (String(payload.goal || '').trim()) {
+        setSessionGoal(payload.sessionKey, payload.goal, 'active', typeof payload.infinite === 'boolean' ? payload.infinite : null);
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, goal: getSessionGoalEntry(payload.sessionKey) }));
     }
@@ -1330,14 +1339,26 @@ const server = http.createServer(async (req, res) => {
     let cleanObjective = extractHumanObjective(lastUserRaw);
     const goalCmdMatch = !isLiveVoice && lastMsg?.role === 'user' ? cleanObjective.match(/^\/goal(?:\s+([\s\S]+))?$/i) : null;
     if (goalCmdMatch) {
-      const arg = String(goalCmdMatch[1] || '').trim();
-      if (!arg || /^status$/i.test(arg) || /^(?:clear|off|reset|limpar|remover)$/i.test(arg)) {
+      let arg = String(goalCmdMatch[1] || '').trim();
+      let setInf = null;
+      if (/^(?:infinite|infinito|∞)\s+/i.test(arg)) {
+        setInf = true;
+        arg = arg.replace(/^(?:infinite|infinito|∞)\s+/i, '').trim();
+      }
+      if (!arg || /^(?:status|infinite|infinito|∞)(?:\s+(?:on|off))?$/i.test(arg) || /^(?:clear|off|reset|limpar|remover)$/i.test(arg)) {
         let replyTxt = '';
-        if (!arg || /^status$/i.test(arg)) {
+        if (/^(?:infinite|infinito|∞)(?:\s+(on|off))?$/i.test(arg)) {
+          const cur = getSessionGoalEntry(activeSessionKey);
+          const m = arg.match(/\b(on|off)\b/i);
+          const nextInf = m ? m[1].toLowerCase() === 'on' : !Boolean(cur?.infinite);
+          if (cur?.goal) setSessionGoal(activeSessionKey, cur.goal, cur.status || 'active', nextInf);
+          else setSessionGoal(activeSessionKey, '', 'active', nextInf);
+          replyTxt = `∞ **Modo Infinito do \`/goal\` ${nextInf ? 'ATIVADO' : 'DESATIVADO'}**${cur?.goal ? ` para: \`${cur.goal}\`` : '.'}`;
+        } else if (!arg || /^status$/i.test(arg)) {
           const cur = getSessionGoalEntry(activeSessionKey);
           replyTxt = cur?.goal
-            ? `🎯 **Objetivo atual fixado (\`/goal\` — ${cur.status || 'active'}):**\n> ${cur.goal}\n\nPara alterar e já executar, envie \`/goal <novo objetivo>\`. Para remover, envie \`/goal clear\`.`
-            : `ℹ️ Nenhum objetivo fixado nesta conversa ainda. Envie \`/goal <objetivo>\` para fixá-lo e iniciar a execução contínua até concluir.`;
+            ? `🎯 **Objetivo atual fixado (\`/goal\` — ${cur.status || 'active'}${cur.infinite ? ' | ∞ INFINITO' : ''}):**\n> ${cur.goal}\n\nPara alterar e já executar, envie \`/goal <novo objetivo>\`. Para remover, envie \`/goal clear\`.`
+            : `ℹ️ Nenhum objetivo fixado nesta conversa ainda. Envie \`/goal <objetivo>\` (ou \`/goal infinite <objetivo>\`) para fixá-lo e iniciar a execução contínua até concluir.`;
         } else {
           clearSessionGoal(activeSessionKey);
           replyTxt = `🟢 **Objetivo fixado (\`/goal\`) removido desta conversa.**`;
@@ -1353,11 +1374,13 @@ const server = http.createServer(async (req, res) => {
         return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: replyTxt }, finish_reason: 'stop' }] }));
       }
       // /goal <objetivo>: fixa o objetivo na sessao E inicia imediatamente a execucao continua!
-      setSessionGoal(activeSessionKey, arg, 'active');
+      const savedG = setSessionGoal(activeSessionKey, arg, 'active', setInf);
       cleanObjective = arg;
-      emitProgress(`🎯 **Objetivo fixado (\`/goal\`):** ${arg.slice(0, 140)}\n`);
+      emitProgress(`🎯 **Objetivo fixado (\`/goal\`${savedG.infinite ? ' | ∞ MODO INFINITO' : ''}):** ${arg.slice(0, 140)}\n`);
     }
-    const pinnedGoal = getSessionGoal(activeSessionKey);
+    const pinnedGoalEntry = getSessionGoalEntry(activeSessionKey);
+    const pinnedGoal = pinnedGoalEntry?.goal || '';
+    const isInfiniteGoal = Boolean(pinnedGoalEntry?.infinite);
     const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:|openclaw exec completion|exec completed/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
     const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
     const wantsImmediateExec = (txt) => /\b(?:executar\s+de\s+imediato|execute\s+de\s+imediato|executa\s+de\s+imediato|rodar\s+de\s+imediato|roda\s+de\s+imediato|executar\s+direto|executa\s+direto|pode\s+executar\s+(?:direto|agora|ja|já)|sem\s+confirmar|n[aã]o\s+precisa\s+confirmar|fa[cç]a\s+direto|j[aá]\s+executa|execute\s+immediately|run\s+immediately)\b/i.test(String(txt || ''));
@@ -1476,7 +1499,7 @@ const server = http.createServer(async (req, res) => {
         return null;
       }
     };
-    const immediateExecRequested = isFastMode && wantsImmediateExec(cleanObjective);
+    const immediateExecRequested = isFastMode && (isInfiniteGoal || wantsImmediateExec(cleanObjective));
     const awaitingFast = (isFastMode && !isInternalUtility && lastMsg?.role === 'user' && !immediateExecRequested && isFastConfirmation(cleanObjective))
       ? findFastStateByStage('awaiting_confirmation', activeSessionKey)
       : null;
@@ -2475,11 +2498,12 @@ const server = http.createServer(async (req, res) => {
                         logEvent('', '', 'warn', `JARVIS-FAST Etapa 2: ${provName}/${modelName} respondeu texto sem tool_calls; solicitando execucao.`);
                         const okFastRetry = await retryFn({ currentStep: 1, totalSteps: 1, convSlug }, 'EXECUCAO CONFIRMADA NO JARVIS-FAST: Execute AGORA as acoes do roadmap usando ferramentas nativas (write, edit ou exec em 1 linha) antes de concluir.');
                         if (okFastRetry) return;
-                      } else if (gEntry?.status === 'active' && looksLikePromisedAction && Number(gEntry.nudges || 0) < 3) {
+                      } else if (gEntry?.status === 'active' && (looksLikePromisedAction || gEntry?.infinite) && Number(gEntry.nudges || 0) < (gEntry?.infinite ? 8 : 3)) {
+                        const maxN = gEntry?.infinite ? 8 : 3;
                         gEntry.nudges = Number(gEntry.nudges || 0) + 1;
                         saveGoalsStore();
-                        logEvent('', '', 'warn', `/goal auto-continuação (${gEntry.nudges}/3): resposta prometeu ação sem concluir o objetivo.`);
-                        const okGoalRetry = await retryFn({ currentStep: 1, totalSteps: 1, convSlug }, `OBJETIVO /goal AINDA EM ANDAMENTO ("${redactSecrets(gEntry.goal.slice(0, 180))}"): NAO pare prometendo o proximo passo. Execute AGORA via ferramentas nativas ate concluir e verificar o objetivo.`);
+                        logEvent('', '', 'warn', `/goal auto-continuação (${gEntry.nudges}/${maxN}): prosseguindo até concluir a meta.`);
+                        const okGoalRetry = await retryFn({ currentStep: 1, totalSteps: 1, convSlug }, `OBJETIVO /goal${gEntry?.infinite ? ' (∞ MODO INFINITO AUTONOMO)' : ''} AINDA EM ANDAMENTO ("${redactSecrets(gEntry.goal.slice(0, 180))}"): NAO pare nem espere resposta do usuario. Execute AGORA via ferramentas nativas ate concluir e verificar a meta.`);
                         if (okGoalRetry) return;
                       }
                     } else if (!isFastMode) {
@@ -2926,7 +2950,29 @@ const server = http.createServer(async (req, res) => {
         } catch {}
       }
       stopKeepalive();
-      if (!res.headersSent) { res.writeHead(503); return res.end(JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponíveis no momento' } })); }
+      // Fallback final para DeepSeek Web quando tanto GPU Local quanto FreeLM falharem (especialmente em /goal infinito)
+      if (Date.now() >= deepseekBusyUntil) {
+        try {
+          const dsFallbackPrompt = `FALLBACK DIRETO (GPU local e FreeLM indisponiveis/falharam). Objetivo: "${redactSecrets(effectiveObjective.slice(0, 350))}". Responda de forma objetiva com a melhor solucao ou proximos comandos exatos para continuar.`;
+          const dsFbOut = await withLiveHeartbeat(
+            'DeepSeek Web (fallback direto após falha Local + FreeLM)',
+            () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', dsFallbackPrompt], { timeout: 150000, maxBuffer: 2 * 1024 * 1024 })),
+            'Fallback direto no DeepSeek'
+          );
+          const dsFbTxt = fixMojibake(String(dsFbOut?.stdout || '').trim());
+          if (dsFbTxt) {
+            if (!res.headersSent) res.writeHead(200, { 'Content-Type': stream ? 'text/event-stream' : 'application/json', 'Cache-Control': 'no-cache' });
+            if (stream) {
+              res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { role: 'assistant', content: dsFbTxt }, finish_reason: null }] })}\n\n`);
+              res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+              res.write('data: [DONE]\n\n');
+              return res.end();
+            }
+            return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: dsFbTxt }, finish_reason: 'stop' }] }));
+          }
+        } catch {}
+      }
+      if (!res.headersSent) { res.writeHead(503); return res.end(JSON.stringify({ error: { message: 'FreeLM, workers GPU e DeepSeek indisponíveis no momento' } })); }
       res.write(`data: ${JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponíveis no momento' } })}\n\n`);
       res.write('data: [DONE]\n\n');
       return res.end();
