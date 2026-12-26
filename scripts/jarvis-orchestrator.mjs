@@ -33,6 +33,8 @@ const FREELM_KEY = loadEnvVar('FREELM_SERVER_KEY');
 const GATEWAY_PW = loadEnvVar('OPENCLAW_GATEWAY_PASSWORD');
 let lastActiveConvSlug = 'conversa-jarvis';
 let lastActiveSessionKey = '';
+let lastAvellModelLoaded = '';
+const hermesFailoverCache = new Map();
 const REFINEMENT_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\latest-refinement.json';
 let currentRefinement = null;
 try {
@@ -1227,6 +1229,14 @@ const server = http.createServer(async (req, res) => {
 
     const synthesizeSmartHandoff = async (latestMsg, transcript, skillsCtx = '') => {
       const synthStarted = Date.now();
+      if (msgs.length <= 2 && String(latestMsg || '').length >= 40 && !isContinuePrompt(latestMsg)) {
+        const fastHandoff = [
+          `### Objetivo Real Consolidado\n${latestMsg}`,
+          `### O Que Já Foi Feito\nInício da tarefa; referência/contexto anexado.`,
+          `### Skills Superpowers / Ponytails Aplicáveis\n${skillsCtx || 'using-superpowers, writing-plans, executing-plans, verification-before-completion'}`
+        ].join('\n\n');
+        return { text: fastHandoff, modelUsed: 'instant-local', durationSec: '0.0' };
+      }
       let hermesNote = '';
       let effectiveTranscript = transcript;
       if (transcript && transcript.length > 3500) {
@@ -1436,7 +1446,7 @@ const server = http.createServer(async (req, res) => {
           if (fs.existsSync(REGRAS_PATH)) dsArgs.push('--file', REGRAS_PATH);
           dsArgs.push('--file', handoffPath);
           if (fs.existsSync(roadmapMdPath)) dsArgs.push('--file', roadmapMdPath);
-          for (const pf of projectFiles.slice(0, 4)) dsArgs.push('--file', pf);
+          for (const pf of projectFiles.slice(0, 2)) dsArgs.push('--file', pf);
         }
         dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}". Priorize QUALIDADE MAXIMA (10/10), eficiencia e precisao: para paginas web, use fonte padrao Manrope, ilustracoes/icones SVG no lugar de emojis, linguagem simples sem redundancias e codigo limpo; para arquivos novos ou edicoes grandes, forneca o codigo completo para write/edit (comandos exec sempre em 1 linha simples sem $VAR/if/loops/heredoc).`);
         const dsStarted = Date.now();
@@ -1633,7 +1643,7 @@ const server = http.createServer(async (req, res) => {
                   }
                 }
               } catch {}
-              const attachedEdited = [...editedFiles].slice(0, 4);
+              const attachedEdited = [...editedFiles].slice(0, 2);
               for (const ef of attachedEdited) stepArgs.push('--file', ef);
               stepArgs.push(`Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Passo ${st.currentStep}/${st.totalSteps} concluido (checkpoint salvo no GitHub). Anexados: log PS/tool (${path.basename(execLogPath)}) e arquivos atuais (${attachedEdited.map(x => path.basename(x)).join(', ') || 'nenhum'}). Para o PASSO ${nextStep}/${st.totalSteps}: "${nextDesc}", priorize QUALIDADE MAXIMA (10/10), codigo limpo sem redundancias, linguagem simples, ilustracoes SVG no lugar de emojis e fonte Manrope como padrao; forneca o codigo completo/cirurgico para write/edit (comandos exec sempre em 1 linha sem $VAR/if/loops/heredoc).`);
               const tSt0 = Date.now();
@@ -1995,9 +2005,15 @@ const server = http.createServer(async (req, res) => {
       let nonSysMsgs = allNonSys.slice(-4);
       const totalChars = [...extraMsgs, ...sysMsgs, ...allNonSys].reduce((acc, m) => acc + (typeof m?.content === 'string' ? m.content.length : JSON.stringify(m?.content || '').length), 0);
       if (totalChars > 6800 && allNonSys.length > 3) {
-        const hermesMsgs = await withLiveHeartbeat(`Hermes ContextCompressor (${allNonSys.length} msgs)`, () => compactWithHermes(allNonSys, 'failover GPU 16k'));
-        if (hermesMsgs && hermesMsgs.length > 0) {
-          nonSysMsgs = hermesMsgs.slice(-4);
+        const hCached = hermesFailoverCache.get(convSlug);
+        if (hCached && (allNonSys.length - hCached.msgCount) < 6 && Array.isArray(hCached.msgs)) {
+          nonSysMsgs = [...hCached.msgs.slice(-3), ...allNonSys.slice(-2)].slice(-4);
+        } else {
+          const hermesMsgs = await withLiveHeartbeat(`Hermes ContextCompressor (${allNonSys.length} msgs)`, () => compactWithHermes(allNonSys, 'failover GPU 16k'));
+          if (hermesMsgs && hermesMsgs.length > 0) {
+            hermesFailoverCache.set(convSlug, { msgCount: allNonSys.length, msgs: hermesMsgs });
+            nonSysMsgs = hermesMsgs.slice(-4);
+          }
         }
       }
       const compactForGpu16k = (arr) => {
@@ -2061,10 +2077,12 @@ const server = http.createServer(async (req, res) => {
           const candidates = (PREFERRED_MODELS['ollama-avell'][avellRole] || PREFERRED_MODELS['ollama-avell'].orchestration).slice(0, 2);
           for (const gwModel of candidates) {
             try {
+              const keepAliveVal = (lastAvellModelLoaded === gwModel) ? '90s' : 0;
+              lastAvellModelLoaded = gwModel;
               const gRes = await withLiveHeartbeat(`Avell GPU (${gwModel}, papel=${avellRole})`, () => fetch(`${gw.endpoint}/v1/chat/completions`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...body, tools: filteredTools, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
+                body: JSON.stringify({ ...body, tools: filteredTools, model: gwModel, messages: compactMsgs, keep_alive: keepAliveVal }),
                 signal: AbortSignal.timeout(180000)
               }));
               if (gRes.ok) {
@@ -2077,10 +2095,12 @@ const server = http.createServer(async (req, res) => {
           const candidates = ['qwen3.5:4b', 'nemotron-3-nano:4b'];
           for (const gwModel of candidates) {
             try {
+              const keepAliveVal = (lastAvellModelLoaded === gwModel) ? '90s' : 0;
+              lastAvellModelLoaded = gwModel;
               const gRes = await withLiveHeartbeat(`Avell GPU (${gwModel}, papel=${avellRole})`, () => fetch(`${gw.endpoint}/v1/chat/completions`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...body, tools: filteredTools, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
+                body: JSON.stringify({ ...body, tools: filteredTools, model: gwModel, messages: compactMsgs, keep_alive: keepAliveVal }),
                 signal: AbortSignal.timeout(180000)
               }));
               if (gRes.ok) {
