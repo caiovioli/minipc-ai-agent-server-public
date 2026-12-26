@@ -60,18 +60,20 @@ const saveGoalsStore = () => {
     fs.writeFileSync(GOALS_FILE, JSON.stringify(goalsBySession, null, 2), 'utf8');
   } catch {}
 };
-const getSessionGoal = (sk) => {
+const getSessionGoalEntry = (sk) => {
   const k = String(sk || '').trim();
   const nid = normalizeSessionId(k);
-  return goalsBySession[k]?.goal || (nid && goalsBySession[nid]?.goal) || '';
+  return goalsBySession[k] || (nid && goalsBySession[nid]) || null;
 };
-const setSessionGoal = (sk, goalTxt) => {
+const getSessionGoal = (sk) => getSessionGoalEntry(sk)?.goal || '';
+const setSessionGoal = (sk, goalTxt, status = 'active') => {
   const k = String(sk || '').trim() || 'default';
   const nid = normalizeSessionId(k);
-  const entry = { sessionKey: k, goal: String(goalTxt || '').trim(), updatedAt: new Date().toISOString() };
+  const entry = { sessionKey: k, goal: String(goalTxt || '').trim(), status, nudges: 0, updatedAt: new Date().toISOString() };
   goalsBySession[k] = entry;
   if (nid) goalsBySession[nid] = entry;
   saveGoalsStore();
+  return entry;
 };
 const clearSessionGoal = (sk) => {
   const k = String(sk || '').trim() || 'default';
@@ -968,6 +970,21 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(html);
     }
+    if (action === 'goal_state') {
+      const sk = String(u.searchParams.get('session') || '').trim();
+      const entry = getSessionGoalEntry(sk);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: Boolean(entry?.goal), goal: entry || null }));
+    }
+    if ((action === 'goal_set' || action === 'goal_clear') && req.method === 'POST') {
+      let bodyStr = '';
+      for await (const ch of req) bodyStr += ch;
+      const payload = JSON.parse(bodyStr || '{}');
+      if (action === 'goal_clear') clearSessionGoal(payload.sessionKey);
+      else if (String(payload.goal || '').trim()) setSessionGoal(payload.sessionKey, payload.goal);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, goal: getSessionGoalEntry(payload.sessionKey) }));
+    }
     if (action === 'refine_answer' && req.method === 'POST') {
       let bodyStr = '';
       for await (const ch of req) bodyStr += ch;
@@ -1310,32 +1327,35 @@ const server = http.createServer(async (req, res) => {
       return s.replace(/\s+/g, ' ').trim();
     };
 
-    const cleanObjective = extractHumanObjective(lastUserRaw);
+    let cleanObjective = extractHumanObjective(lastUserRaw);
     const goalCmdMatch = !isLiveVoice && lastMsg?.role === 'user' ? cleanObjective.match(/^\/goal(?:\s+([\s\S]+))?$/i) : null;
     if (goalCmdMatch) {
       const arg = String(goalCmdMatch[1] || '').trim();
-      let replyTxt = '';
-      if (!arg || /^status$/i.test(arg)) {
-        const cur = getSessionGoal(activeSessionKey);
-        replyTxt = cur
-          ? `🎯 **Objetivo atual fixado (\`/goal\`):**\n> ${cur}\n\nPara alterar, envie \`/goal <novo objetivo>\`. Para remover, envie \`/goal clear\`.`
-          : `ℹ️ Nenhum objetivo fixado nesta conversa ainda. Envie \`/goal <objetivo>\` para gravá-lo permanentemente contra compactações.`;
-      } else if (/^(?:clear|off|reset|limpar|remover)$/i.test(arg)) {
-        clearSessionGoal(activeSessionKey);
-        replyTxt = `🟢 **Objetivo fixado (\`/goal\`) removido desta conversa.**`;
-      } else {
-        setSessionGoal(activeSessionKey, arg);
-        replyTxt = `🎯 **Objetivo fixado (\`/goal\`):**\n> ${arg}\n\nEsse objetivo ficará gravado automaticamente em todas as próximas mensagens, compactações e retomadas (\`continue\`) desta conversa.`;
+      if (!arg || /^status$/i.test(arg) || /^(?:clear|off|reset|limpar|remover)$/i.test(arg)) {
+        let replyTxt = '';
+        if (!arg || /^status$/i.test(arg)) {
+          const cur = getSessionGoalEntry(activeSessionKey);
+          replyTxt = cur?.goal
+            ? `🎯 **Objetivo atual fixado (\`/goal\` — ${cur.status || 'active'}):**\n> ${cur.goal}\n\nPara alterar e já executar, envie \`/goal <novo objetivo>\`. Para remover, envie \`/goal clear\`.`
+            : `ℹ️ Nenhum objetivo fixado nesta conversa ainda. Envie \`/goal <objetivo>\` para fixá-lo e iniciar a execução contínua até concluir.`;
+        } else {
+          clearSessionGoal(activeSessionKey);
+          replyTxt = `🟢 **Objetivo fixado (\`/goal\`) removido desta conversa.**`;
+        }
+        if (stream) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+          res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { role: 'assistant', content: replyTxt }, finish_reason: null }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: replyTxt }, finish_reason: 'stop' }] }));
       }
-      if (stream) {
-        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { role: 'assistant', content: replyTxt }, finish_reason: null }] })}\n\n`);
-        res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
-        res.write('data: [DONE]\n\n');
-        return res.end();
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: replyTxt }, finish_reason: 'stop' }] }));
+      // /goal <objetivo>: fixa o objetivo na sessao E inicia imediatamente a execucao continua!
+      setSessionGoal(activeSessionKey, arg, 'active');
+      cleanObjective = arg;
+      emitProgress(`🎯 **Objetivo fixado (\`/goal\`):** ${arg.slice(0, 140)}\n`);
     }
     const pinnedGoal = getSessionGoal(activeSessionKey);
     const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:|openclaw exec completion|exec completed/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
@@ -2446,13 +2466,21 @@ const server = http.createServer(async (req, res) => {
                 }
                 if (retryFn && !(isFastMode && fastStage === 'awaiting_confirmation')) {
                   try {
-                    if (isFastMode && fastStage === 'executing') {
+                    if (isFastMode && effectiveFastStage === 'executing') {
                       const fSt = readFastStateFile(convSlug);
+                      const gEntry = getSessionGoalEntry(activeSessionKey);
+                      const looksLikePromisedAction = /(?:vou\s+(?:tentar|executar|rodar|fazer|continuar|aplicar|corrigir)|agora\s+vou|proximo\s+passo|falta\s+)/i.test(textAcc);
                       if (fSt && !fSt.hadToolExec && !fSt.retryNudged && lastMsg?.role !== 'tool') {
                         saveFastStateFile(convSlug, { retryNudged: true });
                         logEvent('', '', 'warn', `JARVIS-FAST Etapa 2: ${provName}/${modelName} respondeu texto sem tool_calls; solicitando execucao.`);
                         const okFastRetry = await retryFn({ currentStep: 1, totalSteps: 1, convSlug }, 'EXECUCAO CONFIRMADA NO JARVIS-FAST: Execute AGORA as acoes do roadmap usando ferramentas nativas (write, edit ou exec em 1 linha) antes de concluir.');
                         if (okFastRetry) return;
+                      } else if (gEntry?.status === 'active' && looksLikePromisedAction && Number(gEntry.nudges || 0) < 3) {
+                        gEntry.nudges = Number(gEntry.nudges || 0) + 1;
+                        saveGoalsStore();
+                        logEvent('', '', 'warn', `/goal auto-continuação (${gEntry.nudges}/3): resposta prometeu ação sem concluir o objetivo.`);
+                        const okGoalRetry = await retryFn({ currentStep: 1, totalSteps: 1, convSlug }, `OBJETIVO /goal AINDA EM ANDAMENTO ("${redactSecrets(gEntry.goal.slice(0, 180))}"): NAO pare prometendo o proximo passo. Execute AGORA via ferramentas nativas ate concluir e verificar o objetivo.`);
+                        if (okGoalRetry) return;
                       }
                     } else if (!isFastMode) {
                       const rmCheckFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
