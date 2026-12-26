@@ -48,42 +48,6 @@ try {
   if (fs.existsSync(REFINEMENT_FILE)) refinementsBySession = JSON.parse(fs.readFileSync(REFINEMENT_FILE, 'utf8')) || {};
 } catch {}
 const pendingRefinementsBySlug = new Map();
-const GOALS_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\goals-by-session.json';
-let goalsBySession = {};
-try {
-  if (fs.existsSync(GOALS_FILE)) goalsBySession = JSON.parse(fs.readFileSync(GOALS_FILE, 'utf8')) || {};
-} catch {}
-const saveGoalsStore = () => {
-  try {
-    const dir = path.dirname(GOALS_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(GOALS_FILE, JSON.stringify(goalsBySession, null, 2), 'utf8');
-  } catch {}
-};
-const getSessionGoalEntry = (sk) => {
-  const k = String(sk || '').trim();
-  const nid = normalizeSessionId(k);
-  return goalsBySession[k] || (nid && goalsBySession[nid]) || null;
-};
-const getSessionGoal = (sk) => getSessionGoalEntry(sk)?.goal || '';
-const setSessionGoal = (sk, goalTxt, status = 'active', infinite = null) => {
-  const k = String(sk || '').trim() || 'default';
-  const nid = normalizeSessionId(k);
-  const prev = getSessionGoalEntry(k);
-  const infFlag = infinite === null ? Boolean(prev?.infinite) : Boolean(infinite);
-  const entry = { sessionKey: k, goal: String(goalTxt || '').trim(), status, infinite: infFlag, nudges: 0, updatedAt: new Date().toISOString() };
-  goalsBySession[k] = entry;
-  if (nid) goalsBySession[nid] = entry;
-  saveGoalsStore();
-  return entry;
-};
-const clearSessionGoal = (sk) => {
-  const k = String(sk || '').trim() || 'default';
-  const nid = normalizeSessionId(k);
-  delete goalsBySession[k];
-  if (nid) delete goalsBySession[nid];
-  saveGoalsStore();
-};
 
 const normalizeSessionId = (sk) => {
   const s = String(sk || '').trim();
@@ -1133,28 +1097,6 @@ loadInitial().then(connectSSE);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(html);
     }
-    if (action === 'goal_state') {
-      const sk = String(u.searchParams.get('session') || '').trim();
-      const entry = getSessionGoalEntry(sk);
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      return res.end(JSON.stringify({ ok: Boolean(entry?.goal), goal: entry || null }));
-    }
-    if ((action === 'goal_set' || action === 'goal_clear' || action === 'goal_toggle_infinite') && req.method === 'POST') {
-      let bodyStr = '';
-      for await (const ch of req) bodyStr += ch;
-      const payload = JSON.parse(bodyStr || '{}');
-      if (action === 'goal_clear') clearSessionGoal(payload.sessionKey);
-      else if (action === 'goal_toggle_infinite') {
-        const cur = getSessionGoalEntry(payload.sessionKey);
-        const nextInf = typeof payload.infinite === 'boolean' ? payload.infinite : !Boolean(cur?.infinite);
-        if (cur?.goal) setSessionGoal(payload.sessionKey, cur.goal, cur.status || 'active', nextInf);
-        else setSessionGoal(payload.sessionKey, String(payload.goal || '').trim(), 'active', nextInf);
-      } else if (String(payload.goal || '').trim()) {
-        setSessionGoal(payload.sessionKey, payload.goal, 'active', typeof payload.infinite === 'boolean' ? payload.infinite : null);
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, goal: getSessionGoalEntry(payload.sessionKey) }));
-    }
     if (action === 'refine_answer' && req.method === 'POST') {
       let bodyStr = '';
       for await (const ch of req) bodyStr += ch;
@@ -1599,51 +1541,8 @@ loadInitial().then(connectSSE);
       return s.replace(/\s+/g, ' ').trim();
     };
 
-    let cleanObjective = extractHumanObjective(lastUserRaw);
-    const goalCmdMatch = !isLiveVoice && lastMsg?.role === 'user' ? cleanObjective.match(/^(?:\/(?:goal|meta|jgoal)|(?:meta|goal)\s*:|@meta)\s*([\s\S]*)$/i) : null;
-    if (goalCmdMatch) {
-      let arg = String(goalCmdMatch[1] || '').trim();
-      let setInf = null;
-      if (/^(?:infinite|infinito|∞)\s+/i.test(arg)) {
-        setInf = true;
-        arg = arg.replace(/^(?:infinite|infinito|∞)\s+/i, '').trim();
-      }
-      if (!arg || /^(?:status|infinite|infinito|∞)(?:\s+(?:on|off))?$/i.test(arg) || /^(?:clear|off|reset|limpar|remover)$/i.test(arg)) {
-        let replyTxt = '';
-        if (/^(?:infinite|infinito|∞)(?:\s+(on|off))?$/i.test(arg)) {
-          const cur = getSessionGoalEntry(activeSessionKey);
-          const m = arg.match(/\b(on|off)\b/i);
-          const nextInf = m ? m[1].toLowerCase() === 'on' : !Boolean(cur?.infinite);
-          if (cur?.goal) setSessionGoal(activeSessionKey, cur.goal, cur.status || 'active', nextInf);
-          else setSessionGoal(activeSessionKey, '', 'active', nextInf);
-          replyTxt = `∞ **Modo Infinito do \`/goal\` ${nextInf ? 'ATIVADO' : 'DESATIVADO'}**${cur?.goal ? ` para: \`${cur.goal}\`` : '.'}`;
-        } else if (!arg || /^status$/i.test(arg)) {
-          const cur = getSessionGoalEntry(activeSessionKey);
-          replyTxt = cur?.goal
-            ? `🎯 **Objetivo atual fixado (\`/goal\` — ${cur.status || 'active'}${cur.infinite ? ' | ∞ INFINITO' : ''}):**\n> ${cur.goal}\n\nPara alterar e já executar, envie \`/goal <novo objetivo>\`. Para remover, envie \`/goal clear\`.`
-            : `ℹ️ Nenhum objetivo fixado nesta conversa ainda. Envie \`/goal <objetivo>\` (ou \`/goal infinite <objetivo>\`) para fixá-lo e iniciar a execução contínua até concluir.`;
-        } else {
-          clearSessionGoal(activeSessionKey);
-          replyTxt = `🟢 **Objetivo fixado (\`/goal\`) removido desta conversa.**`;
-        }
-        if (stream) {
-          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-          res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { role: 'assistant', content: replyTxt }, finish_reason: null }] })}\n\n`);
-          res.write(`data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
-          res.write('data: [DONE]\n\n');
-          return res.end();
-        }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ id: compId, object: 'chat.completion', created, model: outModelId, choices: [{ index: 0, message: { role: 'assistant', content: replyTxt }, finish_reason: 'stop' }] }));
-      }
-      // /goal <objetivo>: fixa o objetivo na sessao E inicia imediatamente a execucao continua!
-      const savedG = setSessionGoal(activeSessionKey, arg, 'active', setInf);
-      cleanObjective = arg;
-      emitProgress(`🎯 **Objetivo fixado (\`/goal\`${savedG.infinite ? ' | ∞ MODO INFINITO' : ''}):** ${arg.slice(0, 140)}\n`);
-    }
-    const pinnedGoalEntry = getSessionGoalEntry(activeSessionKey);
-    const pinnedGoal = pinnedGoalEntry?.goal || '';
-    const isInfiniteGoal = Boolean(pinnedGoalEntry?.infinite);
+    const cleanObjective = extractHumanObjective(lastUserRaw);
+    const isNativeOpenClawGoal = /\b(?:goal-loop|goal_loop|continue toward the goal|active goal:|##\s*goal\b)/i.test(lastUserRaw);
     const isInternalUtility = /pre-compaction memory flush|exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:|openclaw exec completion|exec completed/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
     const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
     const wantsImmediateExec = (txt) => /\b(?:executar\s+de\s+imediato|execute\s+de\s+imediato|executa\s+de\s+imediato|rodar\s+de\s+imediato|roda\s+de\s+imediato|executar\s+direto|executa\s+direto|pode\s+executar\s+(?:direto|agora|ja|já)|sem\s+confirmar|n[aã]o\s+precisa\s+confirmar|fa[cç]a\s+direto|j[aá]\s+executa|execute\s+immediately|run\s+immediately)\b/i.test(String(txt || ''));
@@ -1762,7 +1661,7 @@ loadInitial().then(connectSSE);
         return null;
       }
     };
-    const immediateExecRequested = isFastMode && (isInfiniteGoal || wantsImmediateExec(cleanObjective));
+    const immediateExecRequested = isFastMode && (isNativeOpenClawGoal || wantsImmediateExec(cleanObjective));
     const awaitingFast = (isFastMode && !isInternalUtility && lastMsg?.role === 'user' && !immediateExecRequested && isFastConfirmation(cleanObjective))
       ? findFastStateByStage('awaiting_confirmation', activeSessionKey)
       : null;
@@ -1774,9 +1673,7 @@ loadInitial().then(connectSSE);
       ? String(awaitingFast.state.objective)
       : (anyActiveFastOnContinue?.state?.objective
           ? String(anyActiveFastOnContinue.state.objective)
-          : (resumedRoadmap?.state?.objective
-              ? String(resumedRoadmap.state.objective)
-              : ((pinnedGoal && (isContinuePrompt(cleanObjective) || cleanObjective.length < 24)) ? pinnedGoal : cleanObjective)));
+          : (resumedRoadmap?.state?.objective ? String(resumedRoadmap.state.objective) : cleanObjective));
     let deepseekNotice = '';
     let realPipelineLines = [];
     let realDownloadLinks = [];
@@ -2156,7 +2053,7 @@ loadInitial().then(connectSSE);
         let stepDesc = effectiveObjective;
 
         if (isFastMode) {
-          const needsFileDiscovery = (fastStage === 'awaiting_confirmation' || (isInfiniteGoal && !executingFast && !preparingFast)) && projectFiles.length === 0 && /vps|forger-airdrop|airdrop|topwanted|resources|server|ssh|rcon|arquivo|script|repo|investigar|corrigir|bug|editar|alterar|criar/i.test(effectiveObjective);
+          const needsFileDiscovery = (fastStage === 'awaiting_confirmation' || (isNativeOpenClawGoal && !executingFast && !preparingFast)) && projectFiles.length === 0 && /vps|forger-airdrop|airdrop|topwanted|resources|server|ssh|rcon|arquivo|script|repo|investigar|corrigir|bug|editar|alterar|criar/i.test(effectiveObjective);
           if (needsFileDiscovery) {
             const cacheDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-cache', convSlug);
             if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
@@ -2620,13 +2517,10 @@ loadInitial().then(connectSSE);
             ].join(' ')
       };
       const activeRefs = pendingRefinementsBySlug.get(convSlug) || [];
-      const goalSystemMsg = pinnedGoal
-        ? [{ role: 'system', content: `🎯 [OBJETIVO FIXADO DA CONVERSA (/goal) - NUNCA ESQUECER]: ${redactSecrets(pinnedGoal)}` }]
-        : [];
       const refSystemMsg = activeRefs.length
         ? [{ role: 'system', content: `[PREFERENCIAS DO USUARIO (MODAL SOCRATICO - APLICAR IMEDIATAMENTE)]:\n${activeRefs.join('\n')}` }]
         : [];
-      const extraMsgs = deepseekNotice ? [gateMsg, ...goalSystemMsg, ...refSystemMsg, { role: 'system', content: deepseekNotice }] : [gateMsg, ...goalSystemMsg, ...refSystemMsg];
+      const extraMsgs = deepseekNotice ? [gateMsg, ...refSystemMsg, { role: 'system', content: deepseekNotice }] : [gateMsg, ...refSystemMsg];
       const gatedBody = { ...body, messages: [...extraMsgs, ...msgs] };
       const BLOCKED_LOOP_TOOLS = new Set(['sessions_yield', 'tool_search', 'tool_describe', 'session_project', 'memory_search', 'ask_user', 'dashboard', 'portal', 'presence', 'screen']);
       const rawTools = Array.isArray(body.tools) ? body.tools : [];
@@ -2781,20 +2675,11 @@ loadInitial().then(connectSSE);
                   try {
                     if (isFastMode && effectiveFastStage === 'executing') {
                       const fSt = readFastStateFile(convSlug);
-                      const gEntry = getSessionGoalEntry(activeSessionKey);
-                      const looksLikePromisedAction = /(?:vou\s+(?:tentar|executar|rodar|fazer|continuar|aplicar|corrigir)|agora\s+vou|proximo\s+passo|falta\s+)/i.test(textAcc);
                       if (fSt && !fSt.hadToolExec && !fSt.retryNudged && lastMsg?.role !== 'tool') {
                         saveFastStateFile(convSlug, { retryNudged: true });
                         logEvent('', '', 'warn', `JARVIS-FAST Etapa 2: ${provName}/${modelName} respondeu texto sem tool_calls; solicitando execucao.`);
                         const okFastRetry = await retryFn({ currentStep: 1, totalSteps: 1, convSlug }, 'EXECUCAO CONFIRMADA NO JARVIS-FAST: Execute AGORA as acoes do roadmap usando ferramentas nativas (write, edit ou exec em 1 linha) antes de concluir.');
                         if (okFastRetry) return;
-                      } else if (gEntry?.status === 'active' && (looksLikePromisedAction || gEntry?.infinite) && Number(gEntry.nudges || 0) < (gEntry?.infinite ? 8 : 3)) {
-                        const maxN = gEntry?.infinite ? 8 : 3;
-                        gEntry.nudges = Number(gEntry.nudges || 0) + 1;
-                        saveGoalsStore();
-                        logEvent('', '', 'warn', `/goal auto-continuação (${gEntry.nudges}/${maxN}): prosseguindo até concluir a meta.`);
-                        const okGoalRetry = await retryFn({ currentStep: 1, totalSteps: 1, convSlug }, `OBJETIVO /goal${gEntry?.infinite ? ' (∞ MODO INFINITO AUTONOMO)' : ''} AINDA EM ANDAMENTO ("${redactSecrets(gEntry.goal.slice(0, 180))}"): NAO pare nem espere resposta do usuario. Execute AGORA via ferramentas nativas ate concluir e verificar a meta.`);
-                        if (okGoalRetry) return;
                       }
                     } else if (!isFastMode) {
                       const rmCheckFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
@@ -3067,7 +2952,7 @@ loadInitial().then(connectSSE);
           const fStSnap = readFastStateFile(convSlug);
           const liveStateObj = {
             convSlug,
-            goal: pinnedGoal || effectiveObjective.slice(0, 300),
+            goal: effectiveObjective.slice(0, 300),
             stage: effectiveFastStage || fStSnap?.stage || 'active',
             editedFiles: fStSnap?.editedFiles || [],
             projectFiles: fStSnap?.projectFiles || [],
@@ -3075,7 +2960,8 @@ loadInitial().then(connectSSE);
             updatedAt: new Date().toISOString()
           };
           fs.writeFileSync(liveStatePath, JSON.stringify(liveStateObj, null, 2), 'utf8');
-          liveStateNote = [{ role: 'system', content: `[ESTADO VIVO (${allNonSysRaw.length} turnos -> janela fixa 6 msgs)]: ${JSON.stringify(liveStateObj)}` }];
+          // Injeta no proprio gateMsg (system inicial) para nao gerar HarmonyError na Groq com system no meio do array
+          gateMsg.content += `\n[ESTADO VIVO (${allNonSysRaw.length} turnos -> janela fixa 6 msgs)]: ${JSON.stringify(liveStateObj)}`;
         } catch {}
         allNonSys = allNonSysRaw.slice(-6);
       }
