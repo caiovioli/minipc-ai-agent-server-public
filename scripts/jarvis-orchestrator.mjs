@@ -1816,7 +1816,7 @@ const server = http.createServer(async (req, res) => {
               `[JARVIS-FAST — ETAPA 1/2 | ROADMAP PARA CONFIRMACAO (${dsSec}s)]: ${roadmapMdPath}`,
               `[GITHUB CHECKPOINT ETAPA 1]: ${ghNote}`,
               '',
-              dsPlan.slice(0, 14000),
+              dsPlan.slice(0, 7000),
               '',
               'INSTRUCAO OBRIGATORIA DA ETAPA 1 (NAO EXECUTE NADA AINDA): NAO chame write, edit nem exec neste turno. Apresente ao usuario o Roadmap completo acima de forma clara e organizada, informe que o roadmap foi salvo e enviado ao GitHub, e pergunte explicitamente se ele confirma que e exatamente isso que esta buscando para iniciarmos a Etapa 2 (execucao local + GitHub + auditoria no DeepSeek). Lembre brevemente que, se quiser pular esta etapa em futuros pedidos, basta dizer "executar de imediato".'
             ].join('\n');
@@ -2193,10 +2193,10 @@ const server = http.createServer(async (req, res) => {
         content: isFastMode
           ? (fastStage === 'awaiting_confirmation'
               ? 'SEPARACAO DE PAPEIS: O DeepSeek Web e APENAS consultor de texto no navegador — ele NAO tem PowerShell e NAO executa comandos; quem executa comandos no PowerShell e VOCE (OpenClaw via exec/write/edit). MODO JARVIS-FAST (ETAPA 1 — ROADMAP E CONFIRMACAO): NAO execute ferramentas (write/edit/exec). Apresente o Roadmap completo elaborado para o objetivo do usuario, informe que o checkpoint foi salvo no GitHub e peca confirmacao explicita antes de executar.'
-              : 'SEPARACAO DE PAPEIS: O DeepSeek Web e APENAS consultor de texto no navegador — ele NAO tem PowerShell e NAO executa comandos; quem executa TODOS os comandos no PowerShell e VOCE (OpenClaw via exec/write/edit). NUNCA mande o DeepSeek executar comandos. PROTOCOLO DE BACKUP DUPLO PRE-EDICAO (OBRIGATORIO): Antes de editar/sobrescrever QUALQUER arquivo existente (local ou na VPS), rode primeiro "C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\preedit-backup.mjs local|vps \"<arquivo>\"" (salva .bak local + envia ao repo privado caiovioli/jarvis-preedit-backups; se tiver credenciais, salva SOMENTE local). MODO JARVIS-FAST (ETAPA 2 — EXECUCAO + GITHUB + AUDITORIA): Execute objetivamente os passos do roadmap aprovado usando write/edit/exec simples em 1 linha (sem $VAR, |, ||, &&, ; ou 2>&1 — nem | dentro de --jq). NUNCA diga "nao consigo" antes de testar comandos simples de diagnostico (gh auth status, --help, endpoints user/... em vez de repos/... se der 403). Apos concluir, o sistema atualizara o GitHub e enviara os resultados ao DeepSeek para auditoria final.')
+              : 'SEPARACAO DE PAPEIS: O DeepSeek Web e APENAS consultor de texto no navegador — ele NAO tem PowerShell e NAO executa comandos; quem executa TODOS os comandos no PowerShell e VOCE (OpenClaw via exec/write/edit). NUNCA mande o DeepSeek executar comandos. PROTOCOLO DE BACKUP DUPLO + REVERSAO FACIL (OBRIGATORIO): Antes de editar QUALQUER arquivo existente (local ou VPS), rode "C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\preedit-backup.mjs local|vps \"<arquivo>\"" — ele salva .bak, envia ao repo caiovioli/jarvis-preedit-backups e gera revert-latest.ps1 em reverts/ para voce reverter em 1 linha sem precisar de IA complexa. MODO JARVIS-FAST (ETAPA 2 — EXECUCAO + GITHUB + AUDITORIA): Execute objetivamente os passos do roadmap aprovado usando write/edit/exec simples em 1 linha (sem $VAR, |, ||, &&, ; ou 2>&1 — nem | dentro de --jq). NUNCA diga "nao consigo" antes de testar comandos simples de diagnostico (gh auth status, --help, endpoints user/... em vez de repos/... se der 403). Apos concluir, o sistema atualizara o GitHub e enviara os resultados ao DeepSeek para auditoria final.')
           : [
               'SEPARACAO DE PAPEIS: O DeepSeek Web e APENAS consultor/auditor de texto no navegador — ele NAO tem PowerShell e NAO executa comandos; quem executa TODOS os comandos no PowerShell e VOCE (OpenClaw via exec/write/edit). NUNCA mande o DeepSeek executar comandos.',
-              'PROTOCOLO DE BACKUP DUPLO PRE-EDICAO (OBRIGATORIO): Antes de editar/sobrescrever QUALQUER arquivo existente (local ou na VPS), rode primeiro "C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\preedit-backup.mjs local|vps \"<arquivo>\"" (salva .bak local + envia ao repo privado caiovioli/jarvis-preedit-backups; se tiver credenciais, salva SOMENTE local).',
+              'PROTOCOLO DE BACKUP DUPLO + REVERSAO FACIL (OBRIGATORIO): Antes de editar QUALQUER arquivo existente (local ou VPS), rode "C:\\ai-server\\node24\\node.exe C:\\ai-server\\scripts\\preedit-backup.mjs local|vps \"<arquivo>\"" — ele gera revert-latest.ps1 para reversao imediata pela IA local.',
               'EXIGÊNCIAS OBRIGATÓRIAS DE AVANÇO E ENTREGA:',
               '1) NUNCA pare por erros de ferramenta/rede: para TUDO o que for fazer, quebre em Roadmap Recursivo (Macro -> Sub-etapas -> Micro-passos atômicos 1 -> 1.1 -> 1.1.1), interprete o que já foi entregue e avance um micro-passo por vez. PROIBIDO chamar sessions_yield ou tool_search em loop; use write/edit/read/exec diretamente.',
               '2) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
@@ -2577,7 +2577,13 @@ const server = http.createServer(async (req, res) => {
           const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[resumido p/ economia de tokens]` : raw;
           if (budget - clipped.length < 0 && out.length >= 2) continue;
           budget -= clipped.length;
-          out.push({ ...m, content: clipped });
+          out.push({
+            role: m.role,
+            content: clipped,
+            ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
+            ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
+            ...(m.name ? { name: m.name } : {})
+          });
         }
         return out;
       };
@@ -2595,7 +2601,7 @@ const server = http.createServer(async (req, res) => {
           const fRes = await withLiveHeartbeat(`FreeLM Nuvem (${freelmModelAlias} - etapa complexa)`, () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-            body: JSON.stringify({ ...gatedBody, ...(filteredTools.length ? { tools: filteredTools } : {}), messages: freelmMsgs, model: freelmModelAlias }),
+            body: JSON.stringify({ ...gatedBody, ...(filteredTools.length ? { tools: filteredTools } : {}), messages: freelmMsgs, model: freelmModelAlias, max_tokens: Math.max(Number(gatedBody.max_tokens || 8192), 8192) }),
             signal: AbortSignal.timeout(25000)
           }));
           if (fRes.ok) {
@@ -2637,7 +2643,7 @@ const server = http.createServer(async (req, res) => {
           if (m.role === 'tool') {
             out.push({ role: 'user', content: `[Resultado da ferramenta]: ${clipped}` });
           } else {
-            out.push({ ...m, content: clipped });
+            out.push({ role: m.role, content: clipped });
           }
         }
         return out;
@@ -2728,7 +2734,7 @@ const server = http.createServer(async (req, res) => {
           const fRes = await withLiveHeartbeat('FreeLM Nuvem (fallback pós-GPU)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-            body: JSON.stringify({ ...gatedBody, ...(filteredTools.length ? { tools: filteredTools } : {}), messages: freelmMsgs, model: freelmModelAlias }),
+            body: JSON.stringify({ ...gatedBody, ...(filteredTools.length ? { tools: filteredTools } : {}), messages: freelmMsgs, model: freelmModelAlias, max_tokens: Math.max(Number(gatedBody.max_tokens || 8192), 8192) }),
             signal: AbortSignal.timeout(25000)
           }));
           if (fRes.ok) {
