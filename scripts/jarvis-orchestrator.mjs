@@ -1783,7 +1783,7 @@ const server = http.createServer(async (req, res) => {
         let stepDesc = effectiveObjective;
 
         if (isFastMode) {
-          const needsFileDiscovery = fastStage === 'awaiting_confirmation' && projectFiles.length === 0 && /vps|forger-airdrop|airdrop|topwanted|resources|server|ssh|rcon|arquivo|script|repo|investigar|corrigir|bug/i.test(effectiveObjective);
+          const needsFileDiscovery = fastStage === 'awaiting_confirmation' && projectFiles.length === 0 && /vps|forger-airdrop|airdrop|topwanted|resources|server|ssh|rcon|arquivo|script|repo|investigar|corrigir|bug|editar|alterar|criar/i.test(effectiveObjective);
           if (needsFileDiscovery) {
             const cacheDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-cache', convSlug);
             if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
@@ -1798,13 +1798,17 @@ const server = http.createServer(async (req, res) => {
               hadToolExec: false,
               retryNudged: false
             });
-            emitProgress(`🟡 **JARVIS-FAST (Etapa 0 — Coleta & Backup Pré-DeepSeek):** Buscando/baixando arquivos necessários antes de chamar o DeepSeek...\n`);
+            emitProgress(`🟡 **JARVIS-FAST (Etapa 0 — FreeLM Coleta de Contexto):** Investigando e baixando todos os arquivos necessários antes de chamar o DeepSeek...\n`);
             deepseekNotice = [
-              `[JARVIS-FAST — ETAPA 0 | COLETA DE ARQUIVOS ANTES DO DEEPSEEK]:`,
+              `[JARVIS-FAST — ETAPA 0 | FREELM ORQUESTRADOR DE CONTEXTO ANTECIPADO]:`,
               `Objetivo: "${redactSecrets(effectiveObjective.slice(0, 300))}"`,
               `Pasta local para baixar/salvar arquivos encontrados (dentro do sandbox): ${cacheDir}`,
               '',
-              'INSTRUCAO OBRIGATORIA DA ETAPA 0: Ainda NAO chame nem dependa do DeepSeek agora. Primeiro encontre e baixe os arquivos relevantes (da VPS via ssh/scp para ' + cacheDir + ', ou do GitHub/workspace) e rode preedit-backup.mjs neles. Quando terminar de baixar os arquivos, responda listando exatamente os caminhos baixados para enviarmos tudo ao DeepSeek.'
+              'AUTORIZACAO E INSTRUCAO OBRIGATORIA DA ETAPA 0: NAO tente resolver o problema final nem chame o DeepSeek ainda. Seu papel agora e apenas usar as ferramentas (exec/read) para ANTECIPAR e reunir TODOS os arquivos de contexto que o DeepSeek vai precisar para acertar de primeira sem retrabalho:',
+              '1) Encontre e baixe os scripts principais + configs + manifests (ex.: fxmanifest.lua, config.lua, client/*.lua, server/*.lua) + listagem de pastas/stream/assets (salve um inventario .txt em ' + cacheDir + ' se houver modelos/props) — da VPS via ssh/scp ou do GitHub/workspace.',
+              '2) Rode preedit-backup.mjs nos arquivos que provavelmente serao editados.',
+              '3) Nunca inclua senhas/tokens/chaves/.env.',
+              '4) Assim que todo o contexto estiver salvo localmente em ' + cacheDir + ', responda listando exatamente os caminhos coletados para enviarmos tudo junto ao DeepSeek.'
             ].join('\n');
           } else if (fastStage === 'awaiting_confirmation') {
             // JARVIS-FAST Etapa 1: Elabora Roadmap completo no DeepSeek, atualiza GitHub e pede confirmacao do usuario
@@ -2510,7 +2514,7 @@ const server = http.createServer(async (req, res) => {
                     }
                   };
                   walkDir(fSt?.cacheDir);
-                  const mergedFiles = Array.from(new Set([...(fSt?.editedFiles || []), ...collected])).slice(0, 3);
+                  const mergedFiles = Array.from(new Set([...(fSt?.editedFiles || []), ...collected])).slice(0, 6);
                   const dsPrepArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
                   if (fs.existsSync(REGRAS_PATH)) dsPrepArgs.push('--file', REGRAS_PATH);
                   if (fSt?.handoffPath && fs.existsSync(fSt.handoffPath)) dsPrepArgs.push('--file', fSt.handoffPath);
@@ -2670,8 +2674,9 @@ const server = http.createServer(async (req, res) => {
       const freelmModelAlias = filteredTools.length > 0 ? 'tools' : 'fast';
       // Uso seletivo do FreeLM (economizar cota): só prioriza FreeLM no turno inicial do usuário, criação/edição complexa ou recuperação/auditoria; turnos rotineiros usam GPU local primeiro.
       const isPresentationOnly = isFastMode && effectiveFastStage === 'awaiting_confirmation';
+      const isPrepStage = isFastMode && effectiveFastStage === 'preparing_files';
       const isComplexTask = /NOVOS PASSOS DEEPSEEK|AUDITORIA|\.html|landing|pagina|criar\s+.*arquivo|aplicar\s+melhorias/i.test(`${effectiveObjective} ${deepseekNotice || ''}`);
-      const shouldUseFreeLMFirst = !isPresentationOnly && (isComplexTask || (lastMsg?.role === 'tool' && /error|denied|failed/i.test(String(lastMsg?.content || ''))));
+      const shouldUseFreeLMFirst = !isPresentationOnly && (isPrepStage || isComplexTask || (lastMsg?.role === 'tool' && /error|denied|failed/i.test(String(lastMsg?.content || ''))));
       if (shouldUseFreeLMFirst) {
         try {
           const fRes = await withLiveHeartbeat(`FreeLM Nuvem (${freelmModelAlias} - etapa complexa)`, () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
