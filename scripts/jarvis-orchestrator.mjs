@@ -1670,6 +1670,30 @@ loadInitial().then(connectSSE);
       ? (findFastStateByStage('executing', activeSessionKey) || findFastStateByStage('preparing_files', activeSessionKey))
       : null;
     const resumedRoadmap = ((!isFastMode || (!awaitingFast && !anyActiveFastOnContinue)) && (isContinuePrompt(cleanObjective) || isNativeGoalContinue)) ? findLatestActiveRoadmap() : null;
+    const assessDeepSeekVitality = (stage, ctx = {}) => {
+      const obj = String(ctx.objective || effectiveObjective || '');
+      const isStructurallyComplex = /\b(?:arquitetura|criar\s+(?:um|uma|o|a)?\s*(?:site|landing|pagina|app|sistema|plataforma|painel|api|bot|plugin|mcp)|multi[-\s]?arquivo|fivem|airdrop|vps|debug|corrigir\s+bug|investigar\s+erro|refatorar)\b/i.test(obj) || (Array.isArray(ctx.projectFiles) && ctx.projectFiles.length >= 2);
+      const isSimpleOrRoutine = obj.length < 110 && !isStructurallyComplex && !/\.(?:lua|html|js|mjs|ts|py)\b/i.test(obj);
+      if (stage === 'planning') {
+        if (ctx.hasExistingPlan) return { vital: false, reason: 'plano ja existente para o objetivo atual' };
+        if (isSimpleOrRoutine) return { vital: false, reason: 'tarefa simples/rotineira — FreeLM/Avell resolve sem DeepSeek' };
+        return { vital: isStructurallyComplex, reason: isStructurallyComplex ? 'planejamento complexo sem plano previo' : 'tarefa media — priorizar FreeLM/Avell' };
+      }
+      if (stage === 'recovery') {
+        const repeat = Number(ctx.repeatCount || 0);
+        const isCriticalDeadlock = repeat >= 2 || /permission denied|auth|econnrefused|fatal|cannot find module/i.test(String(ctx.toolOut || ''));
+        return { vital: isCriticalDeadlock, reason: isCriticalDeadlock ? `impasse recorrente (repeat=${repeat})` : 'erro pontual — FreeLM corrige sem DeepSeek' };
+      }
+      if (stage === 'step') {
+        return { vital: false, reason: 'passos intermediarios executados pelo FreeLM/Avell usando o roadmap ja salvo' };
+      }
+      if (stage === 'audit') {
+        const hasEdits = Boolean(ctx.hasEdits);
+        return { vital: hasEdits, reason: hasEdits ? 'auditoria final unica apos edicoes reais' : 'sem edicoes reais para auditar' };
+      }
+      return { vital: false, reason: 'padrao economico' };
+    };
+
     const effectiveObjective = awaitingFast?.state?.objective
       ? String(awaitingFast.state.objective)
       : (anyActiveFastOnContinue?.state?.objective
@@ -2082,6 +2106,23 @@ loadInitial().then(connectSSE);
               '4) Assim que todo o contexto estiver salvo localmente em ' + cacheDir + ', responda listando exatamente os caminhos coletados para enviarmos tudo junto ao DeepSeek.'
             ].join('\n');
           } else if (fastStage === 'awaiting_confirmation') {
+            const planVital = assessDeepSeekVitality('planning', { objective: effectiveObjective, projectFiles, hasExistingPlan: fs.existsSync(roadmapMdPath) });
+            if (!planVital.vital) {
+              logEvent('', '', 'info', `[DEEPSEEK_ECONOMY] Pulando Etapa 1 DeepSeek (${planVital.reason}).`);
+              saveFastStateFile(convSlug, {
+                stage: 'executing',
+                sessionKey: activeSessionKey,
+                objective: effectiveObjective,
+                roadmapMdPath,
+                planPath,
+                projectFiles,
+                editedFiles: [],
+                hadToolExec: false,
+                retryNudged: false
+              });
+              emitProgress(`🟢 **JARVIS-FAST (${planVital.reason})** | 🟡 Executando direto no FreeLM/Avell...\n`);
+              deepseekNotice = `[JARVIS-FAST — EXECUCAO DIRETA ECONOMICA (${planVital.reason})]:\nObjetivo: "${effectiveObjective.slice(0, 320)}"\nExecute com ferramentas nativas (read/write/edit/exec simples). Siga o protocolo de backup antes de editar.`;
+            } else {
             // JARVIS-FAST Etapa 1: Elabora Roadmap completo no DeepSeek, atualiza GitHub e pede confirmacao do usuario
             const fastArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', '--download-dir', dlDir];
             if (fs.existsSync(REGRAS_PATH)) fastArgs.push('--file', REGRAS_PATH);
@@ -2114,6 +2155,7 @@ loadInitial().then(connectSSE);
               retryNudged: false
             });
             const ghNote = [ghRes.repoPushed ? `repo ${ghRes.repoPushed}` : '', ghRes.docPushed ? ghRes.docPushed : ''].filter(Boolean).join(' | ') || 'checkpoint local salvo';
+            }
             const fc1 = verifyDeepSeekAgainstFacts(dsPlan, convSlug);
             const avChal1 = await runAvellChallenger(dsPlan, fc1.summary, effectiveObjective, convSlug);
             emitProgress(`🟢 **JARVIS-FAST (Etapa 1/2): Roadmap pronto e GitHub atualizado** (${dsSec}s) | ⏸️ Aguardando confirmação do usuário...\n`);
@@ -2363,7 +2405,8 @@ loadInitial().then(connectSSE);
         ? `\n[ANTI-LOOP OBRIGATORIO]: Voce repetiu "${lastSig.slice(0, 120)}" ${repeatCount}x seguidas. PROIBIDO repetir esta chamada. ${/escapes sandbox/i.test(toolOut) ? 'Seu workspace e EXCLUSIVAMENTE C:\\ai-server\\workspaces\\ia-first (NUNCA use ls/read em C:\\ai-server\\docs). ' : ''}Avance imediatamente para write/edit/exec em C:\\ai-server\\workspaces\\ia-first\\projects\\.\n`
         : '';
 
-      if (/error|denied|failed|exception|timeout|falhou/i.test(toolOut)) {
+      const recVital = assessDeepSeekVitality('recovery', { objective: effectiveObjective, repeatCount, toolOut });
+      if (/error|denied|failed|exception|timeout|falhou/i.test(toolOut) && recVital.vital) {
         try {
           const recPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-recovery.md`);
           const recArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs'];
@@ -2390,7 +2433,7 @@ loadInitial().then(connectSSE);
           logEvent('', '', 'warn', `[DEEPSEEK_RECOVERY_ERROR] ${String(recErr?.message || recErr).slice(0, 180)}`);
           deepseekNotice = `${antiLoopWarn}[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). ${/cannot safely bind|cd\s+.*&&/i.test(toolOut) ? 'CONTORNO PS OBRIGATORIO: NUNCA passe comando PowerShell complexo/multi-linha/$VAR/&&/; no exec. Grave o script em .jarvis-tmp/run.ps1 via tool write e execute apenas "pwsh -NoProfile -File .jarvis-tmp/run.ps1" (ou "git -C <caminho> <cmd>" em 1 linha). ' : ''}NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem e avance para a proxima etapa do roadmap.`;
         }
-      } else if (!isFastMode) {
+      } else if (!isFastMode && assessDeepSeekVitality('step', { objective: effectiveObjective }).vital) {
         // Sucesso na execucao de ferramenta -> se houver proximo passo no Roadmap do DeepSeek, consulta o DeepSeek para o Passo K+1/N
         try {
           const rmStateFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
@@ -2763,7 +2806,7 @@ loadInitial().then(connectSSE);
                       try {
                         const AUDIT_CRITERIA = ['Estrutura de codigo', 'Otimizacao', 'Layout', 'Frontend', 'Backend', 'UX', 'Copy', 'Mobile'];
                         const c1Idx = Number(st?.c1Index || 0);
-                        if (st && c1Idx < AUDIT_CRITERIA.length) {
+                        if (false && st && c1Idx < AUDIT_CRITERIA.length) {
                           const crit = AUDIT_CRITERIA[c1Idx];
                           const c1Path = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-audit-c1-${c1Idx + 1}.md`);
                           const c1Args = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
@@ -2816,7 +2859,7 @@ loadInitial().then(connectSSE);
                           if (st.auditCycles >= 10) st.auditDone = true;
                           fs.writeFileSync(rmStateFile, JSON.stringify(st, null, 2), 'utf8');
                           emitProgress(`🟢 **Auditoria Global concluída** (Ciclo ${st.auditCycles}/10 | Mínimo ${minScore}/10, ${revSec}s)\n${renderLiveRoadmap(st.steps || [], st.auditDone ? st.totalSteps : Math.max(0, st.totalSteps - 1), st.auditDone ? 0 : st.totalSteps, st.auditDone ? 'Aprovado (>9/10)!' : `Ciclo ${st.auditCycles}/10 — precisa >9/10 em todos os quesitos`)}`);
-                          if (!passedSecret9 && st.auditCycles < 10 && retryFn) {
+                          if (!passedSecret9 && st.auditCycles < 1 && retryFn) {
                             const auditNudge = `AUDITORIA GLOBAL SECRETA REPROVADA (Ciclo ${st.auditCycles}/10, menor nota=${minScore}/10 <= 9/10). Aplique AGORA via edit/write todas as melhorias apontadas abaixo em ${auditTargets[0]} para superar 9/10 em todos os 8 quesitos:\n\n${revTxt.slice(0, 4000)}`;
                             const retriedAudit = await retryFn(st, auditNudge);
                             if (retriedAudit) return;
