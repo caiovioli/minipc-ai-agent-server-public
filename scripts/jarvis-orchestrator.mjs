@@ -305,6 +305,19 @@ CREATE TABLE IF NOT EXISTS jarvis_events (
   level TEXT NOT NULL DEFAULT 'info',
   message TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS jarvis_live_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts_iso TEXT NOT NULL,
+  session_key TEXT DEFAULT '',
+  conv_slug TEXT DEFAULT '',
+  kind TEXT NOT NULL,
+  actor TEXT DEFAULT '',
+  title TEXT NOT NULL,
+  detail TEXT DEFAULT '',
+  duration_ms INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'info'
+);
+CREATE INDEX IF NOT EXISTS idx_live_steps_slug ON jarvis_live_steps(conv_slug, id);
 `);
 
 const WORKERS = [
@@ -330,6 +343,22 @@ function logEvent(missionId, taskId, level, message) {
   try {
     db.prepare('INSERT INTO jarvis_events (ts_iso, mission_id, task_id, level, message) VALUES (?, ?, ?, ?, ?)')
       .run(new Date().toISOString(), missionId || '', taskId || '', level, String(message).slice(0, 500));
+  } catch {}
+}
+
+const liveStreamClients = new Set();
+function recordLiveStep(sessionKey, convSlug, kind, actor, title, detail = '', durationMs = 0, status = 'info') {
+  try {
+    const tsIso = new Date().toISOString();
+    const cleanTitle = String(title || '').slice(0, 260);
+    const cleanDetail = String(detail || '').slice(0, 1200);
+    const info = db.prepare('INSERT INTO jarvis_live_steps (ts_iso, session_key, conv_slug, kind, actor, title, detail, duration_ms, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(tsIso, String(sessionKey || ''), String(convSlug || ''), String(kind || 'step'), String(actor || ''), cleanTitle, cleanDetail, Math.round(Number(durationMs || 0)), String(status || 'info'));
+    const ev = { id: Number(info.lastInsertRowid || 0), ts_iso: tsIso, session_key: sessionKey || '', conv_slug: convSlug || '', kind, actor, title: cleanTitle, detail: cleanDetail, duration_ms: Math.round(Number(durationMs || 0)), status };
+    const payload = `data: ${JSON.stringify(ev)}\n\n`;
+    for (const c of liveStreamClients) {
+      try { if (!c.writableEnded) c.write(payload); else liveStreamClients.delete(c); } catch { liveStreamClients.delete(c); }
+    }
   } catch {}
 }
 
@@ -972,6 +1001,138 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(html);
     }
+    if (action === 'live_steps') {
+      const slug = String(u.searchParams.get('slug') || '').trim();
+      const limit = Math.min(2000, Math.max(50, Number(u.searchParams.get('limit') || 500)));
+      const beforeId = Number(u.searchParams.get('before_id') || 0);
+      let rows;
+      if (slug && beforeId > 0) {
+        rows = db.prepare('SELECT * FROM jarvis_live_steps WHERE conv_slug=? AND id<? ORDER BY id DESC LIMIT ?').all(slug, beforeId, limit).reverse();
+      } else if (slug) {
+        rows = db.prepare('SELECT * FROM jarvis_live_steps WHERE conv_slug=? ORDER BY id DESC LIMIT ?').all(slug, limit).reverse();
+      } else if (beforeId > 0) {
+        rows = db.prepare('SELECT * FROM jarvis_live_steps WHERE id<? ORDER BY id DESC LIMIT ?').all(beforeId, limit).reverse();
+      } else {
+        rows = db.prepare('SELECT * FROM jarvis_live_steps ORDER BY id DESC LIMIT ?').all(limit).reverse();
+      }
+      const total = db.prepare(slug ? 'SELECT COUNT(*) AS c FROM jarvis_live_steps WHERE conv_slug=?' : 'SELECT COUNT(*) AS c FROM jarvis_live_steps').get(...(slug ? [slug] : []))?.c || 0;
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: true, total, steps: rows }));
+    }
+    if (action === 'live_stream') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive'
+      });
+      res.write(': connected\n\n');
+      liveStreamClients.add(res);
+      const ka = setInterval(() => { try { if (!res.writableEnded) res.write(': ping\n\n'); } catch {} }, 15000);
+      req.on('close', () => { clearInterval(ka); liveStreamClients.delete(res); });
+      return;
+    }
+    if (action === 'live_monitor') {
+      const html = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monitor em Tempo Real — Jarvis (10k+ Etapas Virtualizado)</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;background:#0b0c10;color:#e4e4e7;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;overflow:hidden}
+  header{padding:12px 18px;background:#121318;border-bottom:1px solid #27272a;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  h1{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}
+  .badge{background:#1e293b;color:#38bdf8;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700}
+  .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  input,select,button{background:#18181d;border:1px solid #3f3f46;color:#f4f4f5;border-radius:8px;padding:6px 10px;font-size:12.5px}
+  button{cursor:pointer} button:hover{border-color:#38bdf8}
+  #viewport{flex:1;overflow-y:auto;position:relative;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+  #spacer{position:relative;width:100%}
+  .row{position:absolute;left:0;right:0;height:44px;padding:6px 14px;border-bottom:1px solid #1b1c22;display:flex;align-items:center;gap:10px;overflow:hidden;white-space:nowrap}
+  .row:hover{background:#15171e}
+  .id{color:#71717a;min-width:54px} .ts{color:#a1a1aa;min-width:68px}
+  .tag{padding:2px 7px;border-radius:6px;font-size:10.5px;font-weight:700;min-width:74px;text-align:center}
+  .ok{background:rgba(34,197,94,.16);color:#4ade80} .run{background:rgba(250,204,21,.16);color:#facc15}
+  .err{background:rgba(244,63,94,.18);color:#fb7185} .info{background:rgba(56,189,248,.16);color:#38bdf8}
+  .title{font-weight:600;color:#fafafa;max-width:42%;overflow:hidden;text-overflow:ellipsis}
+  .detail{color:#a1a1aa;flex:1;overflow:hidden;text-overflow:ellipsis}
+  .dur{color:#38bdf8;min-width:56px;text-align:right}
+  #jump{position:fixed;right:22px;bottom:20px;display:none;background:#2563eb;border:0;color:#fff;padding:8px 14px;border-radius:999px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+</style></head><body>
+<header>
+  <h1>📡 Monitor em Tempo Real (10k+ Etapas) <span class="badge" id="cnt">0 etapas</span> <span class="badge" id="sse" style="color:#4ade80">SSE Conectado</span></h1>
+  <div class="controls">
+    <input id="q" placeholder="Filtrar texto, arquivo, modelo..." style="width:220px">
+    <select id="kind"><option value="">Todos os tipos</option><option value="heartbeat">Heartbeat / IA</option><option value="tool">Tools / Comandos</option><option value="error">Erros</option></select>
+    <button id="reload">Recarregar</button>
+  </div>
+</header>
+<div id="viewport"><div id="spacer"></div></div>
+<button id="jump">↓ Ir para o final</button>
+<script>
+const ROW_H = 44;
+let all = [], filtered = [], queue = [], raf = false, sticky = true;
+const vp = document.getElementById('viewport'), sp = document.getElementById('spacer'), jump = document.getElementById('jump');
+const qEl = document.getElementById('q'), kEl = document.getElementById('kind'), cntEl = document.getElementById('cnt'), sseEl = document.getElementById('sse');
+function applyFilter(){
+  const q = qEl.value.toLowerCase().trim(), k = kEl.value;
+  filtered = all.filter(r => (!k || (k==='error' ? r.status==='err'||r.status==='error' : r.kind===k)) && (!q || (r.title+' '+r.detail+' '+r.actor+' '+r.conv_slug).toLowerCase().includes(q)));
+  cntEl.textContent = filtered.length + ' / ' + all.length + ' etapas';
+  sp.style.height = (filtered.length * ROW_H) + 'px';
+  renderWindow();
+}
+function esc(s){ return String(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function renderWindow(){
+  const st = vp.scrollTop, vh = vp.clientHeight || 700;
+  const start = Math.max(0, Math.floor(st / ROW_H) - 8);
+  const end = Math.min(filtered.length, Math.ceil((st + vh) / ROW_H) + 8);
+  let html = '';
+  for (let i = start; i < end; i++){
+    const r = filtered[i], cls = r.status==='ok'?'ok':(r.status==='err'||r.status==='error'?'err':(r.status==='running'?'run':'info'));
+    const t = (r.ts_iso||'').slice(11,19);
+    const dur = r.duration_ms ? (r.duration_ms/1000).toFixed(1)+'s' : '';
+    html += '<div class="row" style="top:'+(i*ROW_H)+'px"><span class="id">#'+r.id+'</span><span class="ts">'+t+'</span><span class="tag '+cls+'">'+esc(r.actor||r.kind)+'</span><span class="title" title="'+esc(r.title)+'">'+esc(r.title)+'</span><span class="detail" title="'+esc(r.detail)+'">'+esc(r.detail)+'</span><span class="dur">'+dur+'</span></div>';
+  }
+  sp.innerHTML = html;
+}
+vp.addEventListener('scroll', () => {
+  sticky = (vp.scrollHeight - vp.scrollTop - vp.clientHeight) < 60;
+  jump.style.display = sticky ? 'none' : 'block';
+  renderWindow();
+});
+jump.onclick = () => { vp.scrollTop = vp.scrollHeight; sticky = true; jump.style.display = 'none'; };
+qEl.oninput = applyFilter; kEl.onchange = applyFilter;
+async function loadInitial(){
+  const r = await fetch('/dl?action=live_steps&limit=2000', {cache:'no-store'});
+  const j = await r.json();
+  all = j.steps || [];
+  applyFilter();
+  if (sticky) vp.scrollTop = vp.scrollHeight;
+}
+document.getElementById('reload').onclick = loadInitial;
+function connectSSE(){
+  const es = new EventSource('/dl?action=live_stream');
+  es.onopen = () => { sseEl.textContent = 'SSE Conectado'; sseEl.style.color = '#4ade80'; };
+  es.onerror = () => { sseEl.textContent = 'Reconectando...'; sseEl.style.color = '#facc15'; };
+  es.onmessage = (ev) => {
+    try {
+      const row = JSON.parse(ev.data);
+      queue.push(row);
+      if (!raf){
+        raf = true;
+        requestAnimationFrame(() => {
+          all.push(...queue);
+          if (all.length > 15000) all = all.slice(-12000);
+          queue = []; raf = false;
+          applyFilter();
+          if (sticky) vp.scrollTop = vp.scrollHeight;
+        });
+      }
+    } catch {}
+  };
+}
+loadInitial().then(connectSSE);
+</script></body></html>`;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(html);
+    }
     if (action === 'goal_state') {
       const sk = String(u.searchParams.get('session') || '').trim();
       const entry = getSessionGoalEntry(sk);
@@ -1272,6 +1433,7 @@ const server = http.createServer(async (req, res) => {
       const startMsg = `🟡 [${fmtClock()} | +0.0s] **${label}**${sentSummary ? `\n📤 **Enviado:** ${fixMojibake(sentSummary)}` : ''}\n⏳ **Aguardando resposta...**`;
       emitTimed(`🟡 **Iniciando:** ${label}...\n`, t0);
       injectUiStatus(startMsg);
+      recordLiveStep(activeSessionKey, convSlug, 'heartbeat', label.split(' ')[0], label, fixMojibake(sentSummary), 0, 'running');
       let tick = 0;
       const hb = setInterval(() => {
         tick++;
@@ -1284,10 +1446,12 @@ const server = http.createServer(async (req, res) => {
         const resVal = await fn();
         emitTimed(`🟢 **Concluído:** ${label} em **${fmtElapsed(t0)}**\n`, t0);
         injectUiStatus(`🟢 [${fmtClock()} | +${fmtElapsed(t0)}] **Concluído:** ${label} em **${fmtElapsed(t0)}**`);
+        recordLiveStep(activeSessionKey, convSlug, 'heartbeat', label.split(' ')[0], label, 'Concluído', Date.now() - t0, 'ok');
         return resVal;
       } catch (err) {
         emitTimed(`🔴 **Falhou:** ${label} após **${fmtElapsed(t0)}** (${String(err?.message || err).slice(0, 80)})\n`, t0);
         injectUiStatus(`🔴 [${fmtClock()} | +${fmtElapsed(t0)}] **Falhou:** ${label} após **${fmtElapsed(t0)}**`);
+        recordLiveStep(activeSessionKey, convSlug, 'error', label.split(' ')[0], label, String(err?.message || err).slice(0, 240), Date.now() - t0, 'err');
         throw err;
       } finally {
         clearInterval(hb);
@@ -2178,6 +2342,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (lastActions.length) {
         emitProgress(`\n💻 **Executado:** ${lastActions.map(a => `\`${a}\``).join(' | ')}${touchedFiles.length ? `\n📝 **Arquivo(s) editado(s):** ${touchedFiles.map(f => `\`${f}\``).join(', ')}` : ''}\n`);
+        recordLiveStep(activeSessionKey, convSlug, 'tool', 'exec', lastActions.join(' | '), toolOut.slice(0, 300), 0, /error|denied|failed/i.test(toolOut) ? 'err' : 'ok');
       }
       if (isFastMode) {
         const curFast = readFastStateFile(convSlug);
@@ -2793,7 +2958,30 @@ const server = http.createServer(async (req, res) => {
       };
 
       const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
-      const allNonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
+      const allNonSysRaw = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
+      // Camada de robustez anti-conversa-gigante: se > 16 msgs ou > 28 KB, grava live-state.json e aplica janela deslizante fixa (ultimas 6 msgs)
+      const liveStatePath = path.join(FAST_PLANS_DIR, `${convSlug}-live-state.json`);
+      const rawNonSysChars = allNonSysRaw.reduce((a, m) => a + String(typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content || '')).length, 0);
+      let allNonSys = allNonSysRaw;
+      let liveStateNote = [];
+      if (allNonSysRaw.length > 16 || rawNonSysChars > 28000) {
+        try {
+          if (!fs.existsSync(FAST_PLANS_DIR)) fs.mkdirSync(FAST_PLANS_DIR, { recursive: true });
+          const fStSnap = readFastStateFile(convSlug);
+          const liveStateObj = {
+            convSlug,
+            goal: pinnedGoal || effectiveObjective.slice(0, 300),
+            stage: effectiveFastStage || fStSnap?.stage || 'active',
+            editedFiles: fStSnap?.editedFiles || [],
+            projectFiles: fStSnap?.projectFiles || [],
+            totalTurnsInSession: allNonSysRaw.length,
+            updatedAt: new Date().toISOString()
+          };
+          fs.writeFileSync(liveStatePath, JSON.stringify(liveStateObj, null, 2), 'utf8');
+          liveStateNote = [{ role: 'system', content: `[ESTADO VIVO (${allNonSysRaw.length} turnos -> janela fixa 6 msgs)]: ${JSON.stringify(liveStateObj)}` }];
+        } catch {}
+        allNonSys = allNonSysRaw.slice(-6);
+      }
       const compactForCloud = (arr, maxBudget = 20000) => {
         const total = arr.reduce((a, m) => a + (m ? String(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')).length : 0), 0);
         const out = [];
@@ -2820,7 +3008,7 @@ const server = http.createServer(async (req, res) => {
       const cloudNonSys = (allNonSys.length > 6 && hermesFailoverCache.get(convSlug)?.msgs?.length)
         ? [...hermesFailoverCache.get(convSlug).msgs.slice(-2), ...allNonSys.slice(-4)]
         : allNonSys.slice(-6);
-      const freelmMsgs = compactForCloud([...extraMsgs, ...sysMsgs, ...cloudNonSys], 20000);
+      const freelmMsgs = compactForCloud([...extraMsgs, ...liveStateNote, ...sysMsgs, ...cloudNonSys], 20000);
       const freelmModelAlias = filteredTools.length > 0 ? 'tools' : 'fast';
       // Uso seletivo do FreeLM (economizar cota): só prioriza FreeLM no turno inicial do usuário, criação/edição complexa ou recuperação/auditoria; turnos rotineiros usam GPU local primeiro.
       const isPresentationOnly = isFastMode && effectiveFastStage === 'awaiting_confirmation';
