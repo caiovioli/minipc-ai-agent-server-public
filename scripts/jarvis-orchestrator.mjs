@@ -926,7 +926,32 @@ const server = http.createServer(async (req, res) => {
       return lines.join('\n').slice(-3200);
     };
 
+    const saveBigContextSnapshot = (msgsOrText, slug, reason = 'pre-compactacao') => {
+      try {
+        const safeSlug = String(slug || 'conversa-jarvis').replace(/[^a-z0-9_-]/gi, '-').slice(0, 48) || 'conversa-jarvis';
+        const bcPath = path.join(HANDOFFS_DIR, `${tsTag}-${safeSlug}-bigcontext.md`);
+        const plansDir = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans';
+        if (!fs.existsSync(plansDir)) fs.mkdirSync(plansDir, { recursive: true });
+        const wsBcPath = path.join(plansDir, `${safeSlug}-bigcontext.md`);
+        const bodyTxt = Array.isArray(msgsOrText)
+          ? msgsOrText.map((m, i) => `### [${i + 1}] ${m?.role || 'msg'}\n${fixMojibake(typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content || ''))}`).join('\n\n')
+          : fixMojibake(String(msgsOrText || ''));
+        const doc = `# BigContext Pré-Compactação (${safeSlug}) — ${new Date().toISOString()}\n\n- **Motivo:** ${reason}\n- **Workspace:** \`${wsBcPath}\`\n\n---\n\n${bodyTxt}\n`;
+        fs.writeFileSync(bcPath, doc, 'utf8');
+        fs.writeFileSync(wsBcPath, doc, 'utf8');
+        logEvent('', '', 'info', `BigContext salvo antes da compactação (${path.basename(bcPath)}, ${Buffer.byteLength(doc, 'utf8')}b).`);
+        return { bcPath, wsBcPath };
+      } catch {
+        return null;
+      }
+    };
+
+    if (/write the context checkpoint for this session|message index \(\[m:/i.test(lastUserRaw.slice(0, 1200))) {
+      saveBigContextSnapshot(msgs, convSlug, 'OpenClaw auto-compaction');
+    }
+
     const compactWithHermes = async (messagesOrText, purpose = 'compactacao de contexto') => {
+      const bc = saveBigContextSnapshot(messagesOrText, convSlug, purpose);
       const HERMES_PY = 'C:\\ai-server\\hermes\\.venv\\Scripts\\python.exe';
       const HERMES_SCRIPT = 'C:\\ai-server\\scripts\\hermes-compact.py';
       if (!fs.existsSync(HERMES_PY) || !fs.existsSync(HERMES_SCRIPT)) return null;
@@ -950,6 +975,9 @@ const server = http.createServer(async (req, res) => {
         });
         const parsed = JSON.parse(String(outStr || '[]'));
         if (Array.isArray(parsed) && parsed.length > 0) {
+          if (bc?.wsBcPath) {
+            parsed.unshift({ role: 'system', content: `[BIGCONTEXT COMPLETO SALVO ANTES DA COMPACTACAO]: ${bc.wsBcPath} (consulte com read se precisar de detalhes exatos)` });
+          }
           logEvent('', '', 'info', `Hermes ContextCompressor (${purpose}) compactou ${msgList.length} -> ${parsed.length} msgs.`);
           return parsed;
         }
