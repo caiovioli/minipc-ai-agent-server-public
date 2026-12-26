@@ -346,10 +346,10 @@ function recordTelemetry(node, provider, modelId, evalCount, evalNs, genTps, tot
 // Auto Model Router (>= 15 t/s, VRAM/RAM-safe, zero Mini-PC CPU)
 const PREFERRED_MODELS = {
   'ollama-avell': {
-    code: ['qwen2.5-coder:3b', 'qwen2.5-coder:1.5b', 'qwen2.5:1.5b'],
-    reasoning: ['qwen2.5-coder:3b', 'deepseek-r1:1.5b', 'lfm2.5-thinking:1.2b'],
-    orchestration: ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b'],
-    general: ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b', 'gemma3:1b']
+    code: ['qwen2.5-coder:3b', 'qwen2.5:1.5b', 'gemma3:1b'],
+    reasoning: ['qwen2.5-coder:3b', 'gemma3:1b', 'qwen2.5:1.5b'],
+    orchestration: ['gemma3:1b', 'qwen2.5:1.5b', 'qwen2.5-coder:3b'],
+    general: ['gemma3:1b', 'qwen2.5:1.5b', 'qwen2.5-coder:3b']
   },
   'ollama-2060': {
     code: ['nemotron-3-nano:4b', 'qwen3.5:4b'],
