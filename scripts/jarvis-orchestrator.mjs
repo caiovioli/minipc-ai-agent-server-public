@@ -42,19 +42,38 @@ let forceDeepSeekNewChatNext = false;
 let lastBusyDeepSeekPrompt = '';
 const hermesFailoverCache = new Map();
 const hermesInFlightBySlug = new Map();
-const REFINEMENT_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\latest-refinement.json';
-let currentRefinement = null;
+const REFINEMENT_FILE = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans\\refinements-by-session.json';
+let refinementsBySession = {};
 try {
-  if (fs.existsSync(REFINEMENT_FILE)) currentRefinement = JSON.parse(fs.readFileSync(REFINEMENT_FILE, 'utf8'));
+  if (fs.existsSync(REFINEMENT_FILE)) refinementsBySession = JSON.parse(fs.readFileSync(REFINEMENT_FILE, 'utf8')) || {};
 } catch {}
 const pendingRefinementsBySlug = new Map();
 
+const normalizeSessionId = (sk) => {
+  const s = String(sk || '').trim();
+  if (!s) return '';
+  const parts = s.split(':');
+  return parts[parts.length - 1] || s;
+};
+
+function findRefinementForSession(sessionParam) {
+  const raw = String(sessionParam || '').trim();
+  if (!raw) return null;
+  if (refinementsBySession[raw]) return refinementsBySession[raw];
+  const tail = normalizeSessionId(raw);
+  for (const [k, v] of Object.entries(refinementsBySession)) {
+    if (k === raw || normalizeSessionId(k) === tail || v?.convSlug === tail) return v;
+  }
+  return null;
+}
+
 function saveRefinementState(st) {
-  currentRefinement = st;
+  if (!st || !st.sessionKey) return;
+  refinementsBySession[st.sessionKey] = st;
   try {
     const dir = path.dirname(REFINEMENT_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(REFINEMENT_FILE, JSON.stringify(st, null, 2), 'utf8');
+    fs.writeFileSync(REFINEMENT_FILE, JSON.stringify(refinementsBySession, null, 2), 'utf8');
   } catch {}
 }
 
@@ -111,13 +130,14 @@ function buildFallbackSocraticQuestions(objective) {
 }
 
 async function generateSocraticRefinement(objective, convSlug, sessionKey) {
+  const effectiveSk = String(sessionKey || '').trim() || `slug:${convSlug}`;
   const refId = `ref-${Date.now()}`;
   const fallbackQs = buildFallbackSocraticQuestions(objective);
   const initial = {
     active: true,
     id: refId,
     convSlug,
-    sessionKey: sessionKey || '',
+    sessionKey: effectiveSk,
     objective: String(objective || '').slice(0, 300),
     createdAt: new Date().toISOString(),
     questions: fallbackQs.map(q => ({ ...q, answered: null }))
@@ -158,8 +178,9 @@ async function generateSocraticRefinement(objective, convSlug, sessionKey) {
               answered: null
             };
           });
-          if (currentRefinement?.id === refId && !currentRefinement.questions.some(q => q.answered)) {
-            saveRefinementState({ ...currentRefinement, questions: parsedQs });
+          const cur = refinementsBySession[effectiveSk];
+          if (cur?.id === refId && !cur.questions.some(q => q.answered)) {
+            saveRefinementState({ ...cur, questions: parsedQs });
           }
         }
       }
@@ -738,8 +759,10 @@ const server = http.createServer(async (req, res) => {
     const q = new URL(req.url || '/', 'http://127.0.0.1').searchParams;
     const action = q.get('action') || '';
     if (action === 'refine_state' && req.method === 'GET') {
+      const sk = q.get('session') || '';
+      const found = findRefinementForSession(sk);
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      return res.end(JSON.stringify(currentRefinement || { active: false, questions: [] }));
+      return res.end(JSON.stringify(found || { active: false, questions: [] }));
     }
     if (action === 'library_data' && req.method === 'GET') {
       const wsRoot = 'C:\\ai-server\\workspaces\\ia-first';
@@ -917,10 +940,11 @@ const server = http.createServer(async (req, res) => {
       let bodyStr = '';
       for await (const ch of req) bodyStr += ch;
       const payload = JSON.parse(bodyStr || '{}');
-      if (!currentRefinement || (payload.id && currentRefinement.id !== payload.id)) {
-        res.writeHead(404); return res.end(JSON.stringify({ ok: false, error: 'Refinamento não encontrado' }));
+      const targetRef = findRefinementForSession(payload.sessionKey) || Object.values(refinementsBySession).find(x => x?.id === payload.id);
+      if (!targetRef || (payload.id && targetRef.id !== payload.id)) {
+        res.writeHead(404); return res.end(JSON.stringify({ ok: false, error: 'Refinamento não encontrado para esta conversa' }));
       }
-      const qObj = currentRefinement.questions.find(x => x.qid === payload.qid);
+      const qObj = targetRef.questions.find(x => x.qid === payload.qid);
       if (!qObj) {
         res.writeHead(404); return res.end(JSON.stringify({ ok: false, error: 'Pergunta não encontrada' }));
       }
@@ -932,9 +956,9 @@ const server = http.createServer(async (req, res) => {
         customText: extra,
         ts: new Date().toISOString()
       };
-      saveRefinementState(currentRefinement);
+      saveRefinementState(targetRef);
 
-      const slug = currentRefinement.convSlug || lastActiveConvSlug;
+      const slug = targetRef.convSlug || lastActiveConvSlug;
       const summaryLine = `- **${qObj.question}** -> Escolha: \`${chosen || '(texto livre)'}\`${payload.choice === '__auto__' ? ' *(IA escolheu o recomendado)*' : ''}${extra ? ` | Detalhes extras: "${extra}"` : ''}`;
       const list = pendingRefinementsBySlug.get(slug) || [];
       list.push(summaryLine);
@@ -944,8 +968,8 @@ const server = http.createServer(async (req, res) => {
         fs.appendFileSync(refMd, `${summaryLine}\n`, 'utf8');
       } catch {}
 
-      const sk = payload.sessionKey || currentRefinement.sessionKey || lastActiveSessionKey;
-      if (sk) {
+      const sk = payload.sessionKey || targetRef.sessionKey || lastActiveSessionKey;
+      if (sk && !sk.startsWith('slug:')) {
         const injectMsg = `💡 **Refinamento Socrático Aplicado na Execução Atual:**\n${summaryLine}`;
         execFile('C:\\ai-server\\node24\\node.exe', [
           'C:\\ai-server\\openclaw\\node_modules\\openclaw\\openclaw.mjs',
@@ -953,7 +977,7 @@ const server = http.createServer(async (req, res) => {
         ], { timeout: 6000 }, () => {});
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, question: qObj, refinement: currentRefinement }));
+      return res.end(JSON.stringify({ ok: true, question: qObj, refinement: targetRef }));
     }
     if (action === 'refine_open_chat' && req.method === 'POST') {
       let bodyStr = '';
@@ -1572,7 +1596,8 @@ const server = http.createServer(async (req, res) => {
       emitProgress(`🟢 **Etapa 1 concluída** (${synthRes?.modelUsed || 'local'}, ${synthRes?.durationSec || '0.1'}s)\n`);
       const consolidatedTitle = (smartSummary.match(/###\s*Objetivo Real Consolidado\s*\n+([^\n]+)/i)?.[1] || effectiveObjective).replace(/^[-*]\s*/, '');
       convSlug = resumedRoadmap?.slug || extractConversationSlug(body, lastUserRaw, consolidatedTitle);
-      if (!currentRefinement || currentRefinement.convSlug !== convSlug) {
+      const existingRef = findRefinementForSession(activeSessionKey);
+      if (!existingRef || existingRef.convSlug !== convSlug) {
         void generateSocraticRefinement(effectiveObjective, convSlug, activeSessionKey);
       }
 
