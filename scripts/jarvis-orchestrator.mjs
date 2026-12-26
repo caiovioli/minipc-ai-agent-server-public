@@ -1265,6 +1265,7 @@ const server = http.createServer(async (req, res) => {
       s = s.replace(/Continue the current task from the existing transcript[\s\S]*?(?=\n\n|$)/gi, ' ');
       s = s.replace(/"?\s*block from OpenClaw runtime context[\s\S]*?(?:End OpenClaw runtime context\.|$)/gi, ' ');
       s = s.replace(/End OpenClaw runtime context\./gi, ' ');
+      s = s.replace(/OpenClaw runtime context:[\s\S]*?End OpenClaw runtime context\./gi, ' ');
       s = s.replace(/OpenClaw runtime context:[\s\S]*?(?=\n\n|$)/gi, ' ');
       s = s.replace(/Conversation info \(untrusted metadata\):[\s\S]*?```json[\s\S]*?```/gi, ' ');
       s = s.replace(/```json[\s\S]*?```/gi, ' ');
@@ -2193,7 +2194,7 @@ const server = http.createServer(async (req, res) => {
         content: isFastMode
           ? (fastStage === 'awaiting_confirmation'
               ? 'MODO JARVIS-FAST (ETAPA 1 — ROADMAP E CONFIRMACAO): NAO execute ferramentas (write/edit/exec). Apresente o Roadmap completo elaborado para o objetivo do usuario, informe que o checkpoint foi salvo no GitHub e peca confirmacao explicita antes de executar.'
-              : 'MODO JARVIS-FAST (ETAPA 2 — EXECUCAO + GITHUB + AUDITORIA): Execute objetivamente os passos do roadmap aprovado usando write/edit/exec simples em 1 linha (sem $VAR, |, ||, &&, ; ou 2>&1). Apos concluir, o sistema atualizara o GitHub e enviara os resultados ao DeepSeek para auditoria final.')
+              : 'MODO JARVIS-FAST (ETAPA 2 — EXECUCAO + GITHUB + AUDITORIA): Execute objetivamente os passos do roadmap aprovado usando write/edit/exec simples em 1 linha (sem $VAR, |, ||, &&, ; ou 2>&1 — nem | dentro de --jq). NUNCA diga "nao consigo" antes de testar comandos simples de diagnostico (gh auth status, --help, endpoints user/... em vez de repos/... se der 403). Apos concluir, o sistema atualizara o GitHub e enviara os resultados ao DeepSeek para auditoria final.')
           : [
               'EXIGÊNCIAS OBRIGATÓRIAS DE AVANÇO E ENTREGA:',
               '1) NUNCA pare por erros de ferramenta/rede: para TUDO o que for fazer, quebre em Roadmap Recursivo (Macro -> Sub-etapas -> Micro-passos atômicos 1 -> 1.1 -> 1.1.1), interprete o que já foi entregue e avance um micro-passo por vez. PROIBIDO chamar sessions_yield ou tool_search em loop; use write/edit/read/exec diretamente.',
