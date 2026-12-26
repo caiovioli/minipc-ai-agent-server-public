@@ -16,14 +16,39 @@ for (let i = 0; i < rawArgs.length; i++) {
     filesToAttach.push(rawArgs[++i]);
   } else if (a === '--download-dir' && i + 1 < rawArgs.length) {
     downloadDir = rawArgs[++i];
+  } else if (a === '--prompt-file' && i + 1 < rawArgs.length) {
+    const pf = path.resolve(rawArgs[++i]);
+    if (fs.existsSync(pf) && fs.statSync(pf).isFile()) {
+      promptParts.push(fs.readFileSync(pf, 'utf8').trim());
+    }
+  } else if (/^(?:[A-Za-z]:\\|\\\\|\/)[^\n]+$/.test(a.trim()) && fs.existsSync(a.trim()) && fs.statSync(a.trim()).isFile()) {
+    const fp = path.resolve(a.trim());
+    if (/\.(?:txt|md)$/i.test(fp) && fs.statSync(fp).size <= 8000) {
+      promptParts.push(fs.readFileSync(fp, 'utf8').trim());
+    } else {
+      filesToAttach.push(fp);
+    }
   } else {
     promptParts.push(a);
   }
 }
 
 let prompt = promptParts.join(' ').trim();
+if (/^(?:[A-Za-z]:\\|\\\\|\/)[^\n]+$/.test(prompt)) {
+  const fp = path.resolve(prompt);
+  if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+    if (/\.(?:txt|md)$/i.test(fp) && fs.statSync(fp).size <= 8000) {
+      prompt = fs.readFileSync(fp, 'utf8').trim();
+    } else {
+      filesToAttach.push(fp);
+      prompt = '';
+    }
+  }
+}
+// Never leak the secret local >9/10 threshold to DeepSeek; always ask DeepSeek for 10/10
+prompt = prompt.replace(/(?:e\s+)?(?:diga\s+se\s+todos\s+s[aã]o\s*[>≥]=?\s*9(?:\s*\/\s*10)?|buscando\s+nota\s*[>≥]=?\s*9(?:\s*\/\s*10)?|so\s+aprove\s+se\s*[>≥]=?\s*9(?:\s*\/\s*10)?|aceite\s*[>≥]=?\s*9(?:\s*\/\s*10)?)/gi, 'buscando nota maxima 10/10 em todos os quesitos').trim();
 if (!prompt && filesToAttach.length > 0) {
-  prompt = 'Analise os arquivos .md anexados e forneca os proximos passos.';
+  prompt = 'Analise rigorosamente os arquivos anexados buscando nota maxima 10/10 e forneca os proximos passos ou parecer completo.';
 }
 if (!prompt) {
   console.error('Uso: node C:\\ai-server\\scripts\\deepseek-web.mjs [--new] [--file caminho.md] "<prompt>"');
