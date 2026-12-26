@@ -780,6 +780,27 @@ const server = http.createServer(async (req, res) => {
     }
 
     const tsTag = new Date().toISOString().replace(/[:.]/g, '-');
+    const turnStartedAt = Date.now();
+    const fmtClock = () => new Date().toLocaleTimeString('pt-BR', { hour12: false });
+    const fmtElapsed = (sinceMs = turnStartedAt) => `${((Date.now() - sinceMs) / 1000).toFixed(1)}s`;
+    const emitTimed = (msg, sinceMs = turnStartedAt) => emitProgress(`[${fmtClock()} | +${fmtElapsed(sinceMs)}] ${msg}`);
+    const withLiveHeartbeat = async (label, fn) => {
+      const t0 = Date.now();
+      emitTimed(`🟡 **Iniciando:** ${label}...\n`, t0);
+      const hb = setInterval(() => {
+        emitTimed(`⏳ **Em andamento:** ${label} (decorridos ${fmtElapsed(t0)})...\n`, t0);
+      }, 10000);
+      try {
+        const resVal = await fn();
+        emitTimed(`🟢 **Concluído:** ${label} em **${fmtElapsed(t0)}**\n`, t0);
+        return resVal;
+      } catch (err) {
+        emitTimed(`🔴 **Falhou:** ${label} após **${fmtElapsed(t0)}** (${String(err?.message || err).slice(0, 80)})\n`, t0);
+        throw err;
+      } finally {
+        clearInterval(hb);
+      }
+    };
 
     const appendLearningToRegras = (learningLine) => {
       try {
@@ -1133,14 +1154,13 @@ const server = http.createServer(async (req, res) => {
           emitProgress(`🟢 **Roadmap retomado** (Passo ${activeStep}/${totalSteps})\n${renderLiveRoadmap(rmSteps, activeStep - 1, activeStep, `Retomando Passo ${activeStep}`)}`);
         } else {
           // Fase A: 1a chamada ao DeepSeek -> SOMENTE Roadmap ultra detalhado e robusto
-          emitProgress(`🟡 **Fase A** — Consultando **DeepSeek Web** para elaborar o Roadmap...\n`);
           const rmArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
           if (fs.existsSync(REGRAS_PATH)) rmArgs.push('--file', REGRAS_PATH);
           rmArgs.push('--file', handoffPath);
           for (const pf of projectFiles) rmArgs.push('--file', pf);
           rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap numerado calibrado pela complexidade (simples: 3-4 passos; media: 5-8 passos; complexa: 8-15 passos atomicos) dividido explicitamente em 3 trilhas: (1) Roadmap do DeepSeek (Planejamento passo a passo), (2) Roadmap do OpenClaw (Execucao local, sintaxe e GitHub) e (3) Roadmap da Auditoria (QA 10/10 ate > 9/10). NAO gere o codigo final agora — apenas o Roadmap.');
           const rmStarted = Date.now();
-          const { stdout: rmOut } = await enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }));
+          const { stdout: rmOut } = await withLiveHeartbeat('DeepSeek Web (Fase A: Roadmap)', () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 })));
           rmSec = ((Date.now() - rmStarted) / 1000).toFixed(1);
           const rmText = fixMojibake(String(rmOut || '').trim());
           fs.writeFileSync(roadmapMdPath, `# Roadmap Detalhado (${convSlug}) — ${new Date().toISOString()}\n\n${rmText}\n`, 'utf8');
@@ -1166,11 +1186,11 @@ const server = http.createServer(async (req, res) => {
         }
         dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}". Seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, sem textao nem varios blocos pequenos): forneca apenas a acao exata para tool write/edit ou 1 comando simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
         const dsStarted = Date.now();
-        const { stdout: dsOut } = await enqueueDeepSeek(() => execFileAsync(
+        const { stdout: dsOut } = await withLiveHeartbeat(`DeepSeek Web (Passo ${activeStep}/${totalSteps})`, () => enqueueDeepSeek(() => execFileAsync(
           'C:\\ai-server\\node24\\node.exe',
           dsArgs,
           { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }
-        ));
+        )));
         const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
         emitProgress(`🟢 **Passo ${activeStep}/${totalSteps} recebido do DeepSeek** (${dsSec}s) | 🟡 Iniciando execução...\n`);
         const dsPlan = fixMojibake(String(dsOut || '').trim());
@@ -1395,6 +1415,10 @@ const server = http.createServer(async (req, res) => {
       };
       const extraMsgs = deepseekNotice ? [gateMsg, { role: 'system', content: deepseekNotice }] : [gateMsg];
       const gatedBody = { ...body, messages: [...extraMsgs, ...msgs] };
+      const BLOCKED_LOOP_TOOLS = new Set(['sessions_yield', 'tool_search', 'tool_describe', 'session_project', 'memory_search', 'ask_user', 'dashboard', 'portal', 'presence', 'screen']);
+      const rawTools = Array.isArray(body.tools) ? body.tools : [];
+      const hasCoreExecTools = rawTools.some(t => ['write', 'edit', 'exec'].includes(t?.function?.name));
+      const filteredTools = hasCoreExecTools ? rawTools.filter(t => !BLOCKED_LOOP_TOOLS.has(t?.function?.name)) : rawTools;
       const tryParseTextToolCall = (rawTxt, toolsList) => {
         const allowed = new Set((toolsList || []).map(t => t?.function?.name).filter(Boolean));
         if (!allowed.size) return null;
@@ -1409,7 +1433,7 @@ const server = http.createServer(async (req, res) => {
         try {
           const obj = JSON.parse(s);
           const fnName = obj?.name || obj?.tool || obj?.function?.name;
-          if (!fnName || !allowed.has(fnName)) return null;
+          if (!fnName || BLOCKED_LOOP_TOOLS.has(fnName) || !allowed.has(fnName)) return null;
           const args = obj?.arguments ?? obj?.args ?? obj?.parameters ?? obj?.function?.arguments ?? {};
           return { name: fnName, arguments: typeof args === 'string' ? args : JSON.stringify(args) };
         } catch {
@@ -1599,7 +1623,7 @@ const server = http.createServer(async (req, res) => {
             const rfRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-              body: JSON.stringify({ ...body, model: 'tools', tool_choice: 'required', messages: retryMsgs }),
+              body: JSON.stringify({ ...body, tools: filteredTools, model: 'tools', tool_choice: 'required', messages: retryMsgs }),
               signal: AbortSignal.timeout(45000)
             });
             if (rfRes.ok) { await pipeUpstream(rfRes, 'nuvem', 'freelm', 'tools', null); return true; }
@@ -1612,7 +1636,7 @@ const server = http.createServer(async (req, res) => {
             const rgRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ ...body, model: cand, messages: retryMsgs, keep_alive: 0 }),
+              body: JSON.stringify({ ...body, tools: filteredTools, model: cand, messages: retryMsgs, keep_alive: 0 }),
               signal: AbortSignal.timeout(120000)
             });
             if (rgRes.ok) { await pipeUpstream(rgRes, gw.node, gw.provider, cand, null); return true; }
@@ -1621,26 +1645,27 @@ const server = http.createServer(async (req, res) => {
         return false;
       };
 
+      const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
+      const allNonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
+      const freelmMsgs = [...extraMsgs, ...sysMsgs, ...allNonSys.slice(-12)];
       try {
-        const fRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
+        const fRes = await withLiveHeartbeat('FreeLM Nuvem (model=tools)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-          body: JSON.stringify({ ...gatedBody, model: 'tools' }),
-          signal: AbortSignal.timeout(45000)
-        });
+          body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
+          signal: AbortSignal.timeout(65000)
+        }));
         if (fRes.ok) {
-          return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(gatedBody.messages, 'tools'));
+          return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
         }
       } catch {}
 
       // Failover to online remote GPU workers (never Mini-PC 11434) with native OpenAI tool_calls AND full DeepSeek plan
       const gpuWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider IN ('ollama-avell','ollama-2060') ORDER BY COALESCE(last_tps, 0) DESC").all();
-      const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
-      const allNonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
       let nonSysMsgs = allNonSys.slice(-4);
       const totalChars = [...extraMsgs, ...sysMsgs, ...allNonSys].reduce((acc, m) => acc + (typeof m?.content === 'string' ? m.content.length : JSON.stringify(m?.content || '').length), 0);
       if (totalChars > 6800 && allNonSys.length > 3) {
-        const hermesMsgs = await compactWithHermes(allNonSys, 'failover GPU 16k');
+        const hermesMsgs = await withLiveHeartbeat(`Hermes ContextCompressor (${allNonSys.length} msgs)`, () => compactWithHermes(allNonSys, 'failover GPU 16k'));
         if (hermesMsgs && hermesMsgs.length > 0) {
           nonSysMsgs = hermesMsgs.slice(-4);
         }
@@ -1706,12 +1731,12 @@ const server = http.createServer(async (req, res) => {
           const candidates = (PREFERRED_MODELS['ollama-avell'][avellRole] || PREFERRED_MODELS['ollama-avell'].orchestration).slice(0, 2);
           for (const gwModel of candidates) {
             try {
-              const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
+              const gRes = await withLiveHeartbeat(`Avell GPU (${gwModel}, papel=${avellRole})`, () => fetch(`${gw.endpoint}/v1/chat/completions`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
+                body: JSON.stringify({ ...body, tools: filteredTools, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
                 signal: AbortSignal.timeout(180000)
-              });
+              }));
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls sequencial para ${gw.worker_id} (${gw.provider}/${gwModel}, papel=${avellRole}, keep_alive=0).`);
                 return await pipeUpstream(gRes, gw.node, gw.provider, gwModel, makeAutoContinueRetry(compactMsgs, gwModel));
@@ -1722,12 +1747,12 @@ const server = http.createServer(async (req, res) => {
           const candidates = ['qwen3.5:4b', 'nemotron-3-nano:4b'];
           for (const gwModel of candidates) {
             try {
-              const gRes = await fetch(`${gw.endpoint}/v1/chat/completions`, {
+              const gRes = await withLiveHeartbeat(`Avell GPU (${gwModel}, papel=${avellRole})`, () => fetch(`${gw.endpoint}/v1/chat/completions`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...body, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
+                body: JSON.stringify({ ...body, tools: filteredTools, model: gwModel, messages: compactMsgs, keep_alive: 0 }),
                 signal: AbortSignal.timeout(180000)
-              });
+              }));
               if (gRes.ok) {
                 logEvent('', '', 'info', `Failover tool_calls para ${gw.worker_id} (${gw.provider}/${gwModel}, keep_alive=0, meta>=15t/s) após indisponibilidade da nuvem.`);
                 return await pipeUpstream(gRes, gw.node, gw.provider, gwModel, makeAutoContinueRetry(compactMsgs, gwModel));
