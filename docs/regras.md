@@ -34,6 +34,7 @@
 ## 3. Restrições Rígidas (Nunca Violar)
 - **Ollama local suspenso:** NUNCA iniciar, consultar ou testar `127.0.0.1:11434`.
 - **Segredos protegidos:** NUNCA ler, imprimir ou enviar para repositórios/chats o conteúdo de `C:\ai-server\secrets\.env` ou `~/.ssh/`.
+- **Conta GitHub fixa (`caiovioli`):** NUNCA sair ou trocar a conta `caiovioli` (`gh auth logout`/`switch` proibidos). Se um projeto (como `topwanted`) exigir acesso a repositórios que `caiovioli` ainda não possui, **solicite convite/acesso para a conta `caiovioli`** antes de tentar editar ou publicar qualquer código.
 - **Compactação Inteligente (Hermes + BigContext):** antes de qualquer compactação (Hermes ou auto-compactação do OpenClaw), o Jarvis grava o histórico integral em `C:\ai-server\logs\handoffs\<ts>-<slug>-bigcontext.md` e `.jarvis-plans\<slug>-bigcontext.md` para zero perda de contexto; em seguida, quando o payload exceder o orçamento (`> 3.500` chars no handoff ou `> 6.800` chars no failover GPU 16k), aciona o Hermes Agent (`C:\ai-server\hermes\.venv\Scripts\python.exe -m hermes_cli.main chat --oneshot -Q`) via `FreeLM` ou `avell-gpu` (`11435`, nunca `11434`).
 - **Fallback GPU (RAM/VRAM + >= 15 t/s):** usar sempre o modelo mais inteligente que caiba na VRAM/RAM do nó sem spill e mantenha `>= 15 t/s`, sempre com `keep_alive: 0` e **execução sequencial por papel** (1 modelo por vez na VRAM):
   - `ollama-avell` (sequencial por etapas):
