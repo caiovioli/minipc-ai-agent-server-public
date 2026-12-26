@@ -735,6 +735,178 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify(currentRefinement || { active: false, questions: [] }));
     }
+    if (action === 'library_data' && req.method === 'GET') {
+      const wsRoot = 'C:\\ai-server\\workspaces\\ia-first';
+      const handoffsRoot = 'C:\\ai-server\\logs\\handoffs';
+      const walkFiles = (dir, rootKey, maxFiles = 250) => {
+        const out = [];
+        if (!fs.existsSync(dir)) return out;
+        const stack = [dir];
+        while (stack.length && out.length < maxFiles) {
+          const cur = stack.pop();
+          let entries = [];
+          try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch { continue; }
+          for (const ent of entries) {
+            if (ent.name === 'node_modules' || ent.name === '.git') continue;
+            const full = path.join(cur, ent.name);
+            if (ent.isDirectory()) {
+              stack.push(full);
+            } else if (ent.isFile()) {
+              try {
+                const st = fs.statSync(full);
+                const baseDir = rootKey === 'handoffs' ? handoffsRoot : wsRoot;
+                const rel = path.relative(baseDir, full);
+                out.push({
+                  name: ent.name,
+                  rel: rel.replace(/\\/g, '/'),
+                  ext: path.extname(ent.name).toLowerCase(),
+                  size: st.size,
+                  mtime: st.mtimeMs,
+                  mtimeIso: st.mtime.toISOString(),
+                  dlUrl: makeDownloadUrl(full)
+                });
+              } catch {}
+            }
+            if (out.length >= maxFiles) break;
+          }
+        }
+        return out.sort((a, b) => b.mtime - a.mtime);
+      };
+      const allWs = walkFiles(wsRoot, 'ws', 300);
+      const allHandoffs = walkFiles(handoffsRoot, 'handoffs', 300);
+      const mediaExts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.mp4', '.webm', '.mp3', '.wav', '.ico']);
+      const medias = allWs.filter(f => mediaExts.has(f.ext));
+      const finals = allWs.filter(f => !mediaExts.has(f.ext) && !f.rel.startsWith('.jarvis-') && !f.rel.startsWith('.openclaw'));
+      const logs = [
+        ...allHandoffs,
+        ...allWs.filter(f => f.rel.startsWith('.jarvis-plans/'))
+      ].sort((a, b) => b.mtime - a.mtime);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: true, medias, finals, logs }));
+    }
+    if (action === 'library' && req.method === 'GET') {
+      const html = `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Biblioteca Jarvis &amp; OpenClaw</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root { --bg:#0d0e12; --card:#15171e; --border:#252834; --txt:#f4f4f5; --muted:#9ca3af; --acc:#3b82f6; --ok:#22c55e; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:'Manrope',system-ui,sans-serif; background:var(--bg); color:var(--txt); min-height:100vh; }
+    .wrap { max-width:1160px; margin:0 auto; padding:24px 18px 48px; }
+    header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; margin-bottom:20px; }
+    .brand { display:flex; align-items:center; gap:10px; }
+    .brand h1 { margin:0; font-size:22px; font-weight:800; letter-spacing:-0.02em; }
+    .controls { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    input[type="search"] { background:var(--card); border:1px solid var(--border); color:var(--txt); padding:9px 13px; border-radius:10px; font-family:inherit; font-size:13px; width:260px; max-width:100%; outline:none; }
+    input[type="search"]:focus { border-color:var(--acc); }
+    .btn { display:inline-flex; align-items:center; gap:6px; background:var(--card); border:1px solid var(--border); color:var(--txt); padding:8px 13px; border-radius:10px; font-family:inherit; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; }
+    .btn:hover { border-color:var(--acc); }
+    .tabs { display:flex; gap:8px; border-bottom:1px solid var(--border); padding-bottom:12px; margin-bottom:18px; flex-wrap:wrap; }
+    .tab { display:inline-flex; align-items:center; gap:8px; background:transparent; border:1px solid var(--border); color:var(--muted); padding:9px 15px; border-radius:10px; font-family:inherit; font-size:13px; font-weight:700; cursor:pointer; }
+    .tab.active { background:var(--acc); border-color:var(--acc); color:#fff; }
+    .badge { background:rgba(255,255,255,0.14); padding:2px 7px; border-radius:999px; font-size:11px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:12px; }
+    .item { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+    .item-top { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
+    .item-name { font-size:14px; font-weight:700; word-break:break-word; }
+    .item-meta { font-size:12px; color:var(--muted); word-break:break-word; }
+    .tag { font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; background:#1e293b; color:#93c5fd; white-space:nowrap; }
+    .preview-img { width:100%; height:150px; object-fit:cover; border-radius:8px; border:1px solid var(--border); background:#090a0d; }
+    .item-actions { display:flex; gap:8px; margin-top:auto; }
+    .empty { padding:40px; text-align:center; color:var(--muted); border:1px dashed var(--border); border-radius:12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+        <h1>Biblioteca Jarvis</h1>
+      </div>
+      <div class="controls">
+        <input id="q" type="search" placeholder="Filtrar por nome ou caminho..." />
+        <button class="btn" id="refresh">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          Atualizar
+        </button>
+      </div>
+    </header>
+    <div class="tabs">
+      <button class="tab active" data-tab="medias">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+        Mídias <span class="badge" id="cnt-medias">0</span>
+      </button>
+      <button class="tab" data-tab="finals">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
+        Arquivos Finais <span class="badge" id="cnt-finals">0</span>
+      </button>
+      <button class="tab" data-tab="logs">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+        Logs <span class="badge" id="cnt-logs">0</span>
+      </button>
+    </div>
+    <div id="list"></div>
+  </div>
+  <script>
+    let data = { medias: [], finals: [], logs: [] };
+    let activeTab = 'medias';
+    const fmtSize = b => b > 1048576 ? (b/1048576).toFixed(2)+' MB' : (b > 1024 ? (b/1024).toFixed(1)+' KB' : b+' B');
+    const fmtDate = iso => new Date(iso).toLocaleString('pt-BR');
+    const esc = s => String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const logTag = name => {
+      if (/bigcontext/i.test(name)) return 'BigContext';
+      if (/audit-c1|review/i.test(name)) return 'Auditoria';
+      if (/roadmap/i.test(name)) return 'Roadmap';
+      if (/handoff/i.test(name)) return 'Handoff';
+      if (/recovery/i.test(name)) return 'Recovery';
+      if (/exec-log/i.test(name)) return 'Exec Log';
+      if (/step-|deepseek-plan/i.test(name)) return 'Plano/Passo';
+      return 'Arquivo';
+    };
+    function render() {
+      document.getElementById('cnt-medias').textContent = data.medias.length;
+      document.getElementById('cnt-finals').textContent = data.finals.length;
+      document.getElementById('cnt-logs').textContent = data.logs.length;
+      const q = document.getElementById('q').value.trim().toLowerCase();
+      const items = (data[activeTab] || []).filter(f => !q || f.name.toLowerCase().includes(q) || f.rel.toLowerCase().includes(q));
+      const root = document.getElementById('list');
+      if (!items.length) { root.innerHTML = '<div class="empty">Nenhum arquivo encontrado nesta aba.</div>'; return; }
+      root.innerHTML = '<div class="grid">' + items.map(f => {
+        const isImg = ['.png','.jpg','.jpeg','.webp','.gif','.svg'].includes(f.ext);
+        const tag = activeTab === 'logs' ? logTag(f.name) : (f.ext.replace('.','').toUpperCase() || 'FILE');
+        return \`<div class="item">
+          <div class="item-top"><div class="item-name">\${esc(f.name)}</div><span class="tag">\${esc(tag)}</span></div>
+          \${isImg && f.dlUrl ? \`<img class="preview-img" src="\${esc(f.dlUrl)}" loading="lazy" alt="\${esc(f.name)}" />\` : ''}
+          <div class="item-meta">\${esc(f.rel)}<br/>\${fmtSize(f.size)} · \${fmtDate(f.mtimeIso)}</div>
+          <div class="item-actions">\${f.dlUrl ? \`<a class="btn" href="\${esc(f.dlUrl)}">Baixar</a>\` : ''}</div>
+        </div>\`;
+      }).join('') + '</div>';
+    }
+    async function load() {
+      const r = await fetch('/dl?action=library_data', { cache: 'no-store' });
+      if (r.ok) { data = await r.json(); render(); }
+    }
+    document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+      document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      activeTab = b.dataset.tab;
+      render();
+    });
+    document.getElementById('q').oninput = render;
+    document.getElementById('refresh').onclick = load;
+    load();
+  </script>
+</body>
+</html>`;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(html);
+    }
     if (action === 'refine_answer' && req.method === 'POST') {
       let bodyStr = '';
       for await (const ch of req) bodyStr += ch;
