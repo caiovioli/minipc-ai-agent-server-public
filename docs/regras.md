@@ -73,17 +73,10 @@ Toda resposta final ao usuário deve conter, além da resposta principal:
 - **Estouro de janela `16k` no failover GPU:** históricos longos estouram a Avell. **Contorno:** `Hermes ContextCompressor` + `compactForGpu16k` limitam o payload de failover a `<= 6.800` chars apontando para `.jarvis-latest-plan.md`.
 - **`gh repo create` travando em prompt interativo:** **Contorno:** usar sempre `gh repo create <repo> --public --confirm` + `git branch -M main` + `gh api` para GitHub Pages.
 - **Regra de auto-documentação:** sempre que um novo bloqueio surgir e for contornado durante a execução, registrar o par `BLOQUEIO -> CONTORNO` em `regras.md` / `*-exec-log.md`.
-- `[2026-12-25]` BLOQUEIO: {"status":"error","tool":"read","error":"File not found: C:\\ai-server\\workspaces\\ia-first\\test.t -> CONTORNO: New-Item -ItemType Directory -Force -Path 'C:\ai-server\workspaces\ia-first\projects\escola-ingles-presencial'
-- `[2026-12-25]` And include the 3-trilha roadmap as required for final delivery? Actually regras says the "Estrutura Esperada da Resposta (e da Entrega Final ao Usuário)" — that's for the final delivery. Since this is the DeepSeek planning response to unbl
-- `[2026-12-25]` Hmm, but the 3-trilha roadmap is for the final delivery to the user. Here the user is asking for recovery steps. I think I should provide the full required structure to be safe, marking completed/pending status appropriately.
-- `[2026-12-25]` Let me draft.
-- `[2026-12-25]` BLOQUEIO: Exec denied (SYSTEM_RUN_DENIED: approval cannot safely bind this command): New-Item -ItemType Direct -> CONTORNO: Use write/edit tools for files inside C:\ai-server\workspaces\ia-first\
-- `[2026-12-25]` BLOQUEIO: Exec denied (SYSTEM_RUN_DENIED: approval requires a resolved executable): New-Item -ItemType Directo -> CONTORNO: Exec denied (SYSTEM_RUN_DENIED: approval requires a resolved executable): New-Item -ItemType Directory -Force
-- `[2026-12-25]` BLOQUEIO: - Nenhum comando de terminal, teste ou consulta individual executado via `exec` pode ultrapassar **3 -> CONTORNO: New-Item -ItemType Directory -Force -Path 'C:\ai-server\workspaces\ia-first\projects\escola-ingles-presencial'
-- `[2026-12-25]` BLOQUEIO: [{"id":"openclaw:core:session_status","source":"openclaw","sourceName":"core","name":"session_status -> CONTORNO: Q2 Confirmar UTF-8 nos .md (ler bytes BOM ou usar Get-Content -Encoding utf8) .ps1 via exec OpenClaw — ⚪
-- `[2026-12-26]` BLOQUEIO: Validation failed for tool "tool_search": -> CONTORNO: 🟢 Correção proposta (DeepSeek Web): abaixo, o formato exato a usar.
-- `[2026-12-26]` BLOQUEIO: Exec denied (SYSTEM_RUN_DENIED: approval cannot safely bind this command): C:\ai-server\node24\node. -> CONTORNO: 🔴 Diagnóstico: o exec falhou por encadear node ... && type ... (bloqueado: &&, aspas/redirect). Além disso, o
-- `[2026-12-26]` BLOQUEIO: Exec denied (SYSTEM_RUN_DENIED: approval cannot safely bind this command): C:\ai-server\node24\node. -> CONTORNO: consultar DeepSeek recovery e aplicar contorno dentro do sandbox ia-first
-- `[2026-12-26]` BLOQUEIO: Estrutura de código 7/10 Remover onclick="setLang(...)" (a função está dentro de IIFE; gera Referenc -> CONTORNO: Seguir regras.md: workspace C:\ai-server\workspaces\ia-first; write/edit só dentro do sandbox; exec em 1 linha
-- `[2026-12-26]` BLOQUEIO: {"status":"error","tool":"ls","error":"Path escapes sandbox root (C:\\ai-server\\workspaces\\ia-firs -> CONTORNO: Diagnóstico (3ª ocorrência): o executor insiste em ls C:\ai-server\docs → bloqueado por Path escapes sandbox r
-- `[2026-12-26]` BLOQUEIO: Exec denied (SYSTEM_RUN_DENIED: approval cannot safely bind this command): git -C C:\ai-server\works -> CONTORNO: Comando tentado git -C C:\ai-server\workspaces\ia-first status 2>&1; echo "---BRANCH---"; git -C ... branch -a
+- **Aceitar convites GitHub (conta `caiovioli`, comandos de 1 linha `exec`-safe — sem `$VAR`, `|`, `||`, `&&`, `;` ou `2>&1`):**
+  1. Classificar `<dono>` (`User` vs `Organization`, pois `orgs/<x>` retorna 404 quando `<x>` é `User`): `gh api users/<dono> --jq ".login,.type,.id"`
+  2. Listar convites pendentes de repositório (mostra `id` e `repository.full_name`): `gh api user/repository_invitations`
+  3. Aceitar convite de repositório por `<ID>`: `gh api -X PATCH user/repository_invitations/<ID>`
+  4. Listar convites pendentes de organização: `gh api user/memberships/orgs`
+  5. Aceitar convite de organização: `gh api -X PATCH user/memberships/orgs/<ORG> -f state=active`
+  6. Clonar no sandbox após aceitar: `git clone https://github.com/<dono>/<repo>.git C:\ai-server\workspaces\ia-first\projects\<repo>`
