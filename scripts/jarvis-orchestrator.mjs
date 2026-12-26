@@ -1275,6 +1275,99 @@ const server = http.createServer(async (req, res) => {
     const cleanObjective = extractHumanObjective(lastUserRaw);
     const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:|openclaw exec completion|exec completed/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
     const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
+    const wantsImmediateExec = (txt) => /\b(?:executar\s+de\s+imediato|execute\s+de\s+imediato|executa\s+de\s+imediato|rodar\s+de\s+imediato|roda\s+de\s+imediato|executar\s+direto|executa\s+direto|pode\s+executar\s+(?:direto|agora|ja|já)|sem\s+confirmar|n[aã]o\s+precisa\s+confirmar|fa[cç]a\s+direto|j[aá]\s+executa|execute\s+immediately|run\s+immediately)\b/i.test(String(txt || ''));
+    const isFastConfirmation = (txt) => /^(?:sim|s|ok|okay|confirmo|confirmado|pode|pode\s+(?:fazer|executar|ir|continuar|mandar|rodar|seguir|prosseguir)|manda\s+ver|isso(?:\s+mesmo)?|[eé]\s+isso(?:\s+mesmo)?|exato|correto|aprovado|aprovo|fechado|beleza|blz|bora|vai|segue|continue(?:\s+at[eé]\s+o\s+final)?|executa|execute)\b/i.test(String(txt || '').trim());
+    const FAST_PLANS_DIR = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans';
+    const readFastStateFile = (slug) => {
+      try {
+        const p = path.join(FAST_PLANS_DIR, `${slug}-fast-state.json`);
+        return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null;
+      } catch { return null; }
+    };
+    const saveFastStateFile = (slug, patchObj) => {
+      try {
+        if (!fs.existsSync(FAST_PLANS_DIR)) fs.mkdirSync(FAST_PLANS_DIR, { recursive: true });
+        const p = path.join(FAST_PLANS_DIR, `${slug}-fast-state.json`);
+        const cur = fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : {};
+        const next = { ...cur, ...patchObj, convSlug: slug, updatedAt: new Date().toISOString() };
+        fs.writeFileSync(p, JSON.stringify(next, null, 2), 'utf8');
+        return next;
+      } catch { return null; }
+    };
+    const findFastStateByStage = (targetStage, sessKey = '', preferredSlug = '') => {
+      if (!fs.existsSync(FAST_PLANS_DIR)) return null;
+      try {
+        const files = fs.readdirSync(FAST_PLANS_DIR)
+          .filter(f => f.endsWith('-fast-state.json'))
+          .map(f => {
+            const p = path.join(FAST_PLANS_DIR, f);
+            const st = JSON.parse(fs.readFileSync(p, 'utf8'));
+            return { file: p, mtime: fs.statSync(p).mtimeMs, state: st, slug: st?.convSlug || f.replace(/-fast-state\.json$/, '') };
+          })
+          .filter(x => x.state?.stage === targetStage && (Date.now() - x.mtime) < 4 * 60 * 60 * 1000)
+          .sort((a, b) => b.mtime - a.mtime);
+        if (preferredSlug) {
+          const bySlug = files.find(x => x.slug === preferredSlug);
+          if (bySlug) return bySlug;
+        }
+        if (sessKey) {
+          const bySess = files.find(x => x.state?.sessionKey === sessKey);
+          if (bySess) return bySess;
+        }
+        return files[0] || null;
+      } catch { return null; }
+    };
+    const syncFastGitHubCheckpoint = async (slug, stageLabel, artifactFilePath = '', projFiles = []) => {
+      const result = { repoPushed: '', docPushed: '' };
+      try {
+        const projectsRoot = 'C:\\ai-server\\workspaces\\ia-first\\projects';
+        const gitExe = 'C:\\Program Files\\Git\\cmd\\git.exe';
+        if (fs.existsSync(projectsRoot) && fs.existsSync(gitExe)) {
+          const candidateDirs = [];
+          for (const pf of (projFiles || [])) {
+            const d = path.dirname(String(pf || ''));
+            if (d.toLowerCase().startsWith(projectsRoot.toLowerCase()) && fs.existsSync(path.join(d, '.git')) && !candidateDirs.includes(d)) candidateDirs.push(d);
+          }
+          if (!candidateDirs.length) {
+            for (const sub of fs.readdirSync(projectsRoot)) {
+              const d = path.join(projectsRoot, sub);
+              if (fs.existsSync(path.join(d, '.git')) && (Date.now() - fs.statSync(d).mtimeMs) < 30 * 60 * 1000) candidateDirs.push(d);
+            }
+          }
+          const activeRepoDir = candidateDirs[0] || '';
+          if (activeRepoDir) {
+            const hasRemote = await execFileAsync(gitExe, ['-C', activeRepoDir, 'remote'], { timeout: 5000 }).then(r => Boolean(r.stdout.trim())).catch(() => false);
+            if (hasRemote) {
+              await execFileAsync(gitExe, ['-C', activeRepoDir, 'add', '-A'], { timeout: 10000 }).catch(() => {});
+              await execFileAsync(gitExe, ['-C', activeRepoDir, 'commit', '-m', `chore(jarvis-fast): ${stageLabel} (${slug})`], { timeout: 10000 }).catch(() => {});
+              const pushed = await execFileAsync(gitExe, ['-C', activeRepoDir, 'push', 'origin', 'HEAD'], { timeout: 25000 }).then(() => true).catch(() => false);
+              if (pushed) result.repoPushed = path.basename(activeRepoDir);
+            }
+          }
+        }
+      } catch {}
+      try {
+        if (artifactFilePath && fs.existsSync(artifactFilePath)) {
+          const ghRepo = 'caiovioli/minipc-ai-agent-server-private';
+          const ghBranch = 'docs/expand-20261225';
+          const ghPath = `logs/jarvis-fast/${path.basename(artifactFilePath)}`;
+          const b64 = fs.readFileSync(artifactFilePath).toString('base64');
+          const oldSha = await execFileAsync('gh', ['api', `repos/${ghRepo}/contents/${ghPath}?ref=${ghBranch}`, '--jq', '.sha'], { timeout: 8000 }).then(r => r.stdout.trim()).catch(() => '');
+          const payload = JSON.stringify({ message: `chore(jarvis-fast): ${stageLabel} (${slug})`, content: b64, branch: ghBranch, ...(oldSha ? { sha: oldSha } : {}) });
+          const { spawn } = await import('node:child_process');
+          const okPut = await new Promise((resolve) => {
+            const p = spawn('gh', ['api', '-X', 'PUT', `repos/${ghRepo}/contents/${ghPath}`, '--input', '-', '--jq', '.commit.sha'], { stdio: ['pipe', 'pipe', 'pipe'] });
+            const tm = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} resolve(false); }, 15000);
+            p.on('close', code => { clearTimeout(tm); resolve(code === 0); });
+            p.on('error', () => { clearTimeout(tm); resolve(false); });
+            p.stdin.write(payload);
+            p.stdin.end();
+          });
+          if (okPut) result.docPushed = `${ghRepo}/${ghPath}`;
+        }
+      } catch {}
+      return result;
+    };
     const findLatestActiveRoadmap = () => {
       const plansDir = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans';
       if (!fs.existsSync(plansDir)) return null;
@@ -1298,8 +1391,14 @@ const server = http.createServer(async (req, res) => {
         return null;
       }
     };
-    const resumedRoadmap = isContinuePrompt(cleanObjective) ? findLatestActiveRoadmap() : null;
-    const effectiveObjective = resumedRoadmap?.state?.objective ? String(resumedRoadmap.state.objective) : cleanObjective;
+    const immediateExecRequested = isFastMode && wantsImmediateExec(cleanObjective);
+    const awaitingFast = (isFastMode && !isInternalUtility && lastMsg?.role === 'user' && !immediateExecRequested && isFastConfirmation(cleanObjective))
+      ? findFastStateByStage('awaiting_confirmation', activeSessionKey)
+      : null;
+    const resumedRoadmap = (!isFastMode && isContinuePrompt(cleanObjective)) ? findLatestActiveRoadmap() : null;
+    const effectiveObjective = awaitingFast?.state?.objective
+      ? String(awaitingFast.state.objective)
+      : (resumedRoadmap?.state?.objective ? String(resumedRoadmap.state.objective) : cleanObjective);
     let deepseekNotice = '';
     let realPipelineLines = [];
     let realDownloadLinks = [];
@@ -1324,8 +1423,13 @@ const server = http.createServer(async (req, res) => {
       if (slug) lastActiveConvSlug = slug;
       return slug || lastActiveConvSlug || 'conversa-jarvis';
     };
-    let convSlug = resumedRoadmap?.slug || extractConversationSlug(body, lastUserRaw, effectiveObjective, lastMsg?.role === 'tool');
-    if (resumedRoadmap?.slug) lastActiveConvSlug = resumedRoadmap.slug;
+    let convSlug = awaitingFast?.slug || resumedRoadmap?.slug || extractConversationSlug(body, lastUserRaw, effectiveObjective, lastMsg?.role === 'tool');
+    if (awaitingFast?.slug) lastActiveConvSlug = awaitingFast.slug;
+    else if (resumedRoadmap?.slug) lastActiveConvSlug = resumedRoadmap.slug;
+    const executingFast = isFastMode ? (awaitingFast ? null : findFastStateByStage('executing', activeSessionKey, convSlug)) : null;
+    const fastStage = !isFastMode
+      ? ''
+      : ((awaitingFast || immediateExecRequested || ((lastMsg?.role === 'tool' || lastMsg?.role !== 'user') && executingFast)) ? 'executing' : 'awaiting_confirmation');
 
     const buildConversationTranscript = (allMsgs) => {
       const lines = [];
@@ -1674,27 +1778,108 @@ const server = http.createServer(async (req, res) => {
         let stepDesc = effectiveObjective;
 
         if (isFastMode) {
-          // JARVIS-FAST: 1 unica chamada direta ao DeepSeek sem Fase A separada e sem auditoria
-          const fastArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', '--download-dir', dlDir];
-          if (fs.existsSync(REGRAS_PATH)) fastArgs.push('--file', REGRAS_PATH);
-          fastArgs.push('--file', handoffPath);
-          for (const pf of projectFiles.slice(0, 2)) fastArgs.push('--file', pf);
-          fastArgs.push(`Modo JARVIS-FAST (execucao direta sem auditoria): Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Forneca diretamente o raciocinio objetivo e os passos/acoes exatas (write/edit ou comando exec simples em 1 linha sem $VAR/if/loops/heredoc) para executar agora ate concluir.`);
-          const dsStarted = Date.now();
-          const { stdout: dsOut } = await withLiveHeartbeat(
-            'JARVIS-FAST -> DeepSeek Web (raciocinio direto)',
-            () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', fastArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 })),
-            `Modo rápido: "${effectiveObjective.slice(0, 120)}"`
-          );
-          const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
-          emitProgress(`🟢 **JARVIS-FAST: raciocínio recebido do DeepSeek** (${dsSec}s) | 🟡 Executando na sequência...\n`);
-          const dsPlan = fixMojibake(String(dsOut || '').trim());
-          deepseekBusyCount = 0;
-          const downloadedFiles = fs.existsSync(dlDir) ? fs.readdirSync(dlDir).map(f => path.join(dlDir, f)) : [];
-          const planDoc = `# Resposta DeepSeek (JARVIS-FAST, ${convSlug}) — ${new Date().toISOString()}\n\n${dsPlan}\n`;
-          fs.writeFileSync(planPath, planDoc, 'utf8');
-          try { fs.writeFileSync(workspacePlanPath, planDoc, 'utf8'); fs.writeFileSync(latestFallbackPlanPath, planDoc, 'utf8'); } catch {}
-          deepseekNotice = `[JARVIS-FAST | RACIOCINIO DEEPSEEK (${dsSec}s)]: ${planPath}\n\n${dsPlan.slice(0, 16000)}\n\nMODO JARVIS-FAST: Execute diretamente na sequencia com write/edit/exec simples e entregue o resultado final sem rodar ciclos extras de auditoria.`;
+          if (fastStage === 'awaiting_confirmation') {
+            // JARVIS-FAST Etapa 1: Elabora Roadmap completo no DeepSeek, atualiza GitHub e pede confirmacao do usuario
+            const fastArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', '--download-dir', dlDir];
+            if (fs.existsSync(REGRAS_PATH)) fastArgs.push('--file', REGRAS_PATH);
+            fastArgs.push('--file', handoffPath);
+            for (const pf of projectFiles.slice(0, 2)) fastArgs.push('--file', pf);
+            fastArgs.push(`Modo JARVIS-FAST — ETAPA 1 (ROADMAP PARA CONFIRMACAO): Objetivo Geral: "${effectiveObjective.slice(0, 260)}". NAO execute ferramentas agora. Elabore de forma objetiva, completa e clara um Roadmap numerado com TUDO que precisa ser feito (arquivos a criar/editar, comandos a rodar e validacoes) para o usuario confirmar se e exatamente isso que ele esta buscando.`);
+            const dsStarted = Date.now();
+            const { stdout: dsOut } = await withLiveHeartbeat(
+              'JARVIS-FAST Etapa 1/2 -> DeepSeek Web (Roadmap)',
+              () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', fastArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 })),
+              `Etapa 1/2 (Roadmap): "${effectiveObjective.slice(0, 120)}"`
+            );
+            const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
+            const dsPlan = fixMojibake(String(dsOut || '').trim());
+            deepseekBusyCount = 0;
+            const rmDoc = `# Roadmap JARVIS-FAST Etapa 1/2 (${convSlug}) — ${new Date().toISOString()}\n\n**Objetivo:** ${effectiveObjective}\n\n---\n\n${dsPlan}\n`;
+            fs.writeFileSync(roadmapMdPath, rmDoc, 'utf8');
+            fs.writeFileSync(planPath, rmDoc, 'utf8');
+            try { fs.writeFileSync(workspacePlanPath, rmDoc, 'utf8'); fs.writeFileSync(latestFallbackPlanPath, rmDoc, 'utf8'); } catch {}
+            const ghRes = await syncFastGitHubCheckpoint(convSlug, 'etapa-1-roadmap', roadmapMdPath, projectFiles);
+            saveFastStateFile(convSlug, {
+              stage: 'awaiting_confirmation',
+              sessionKey: activeSessionKey,
+              objective: effectiveObjective,
+              roadmapMdPath,
+              planPath,
+              projectFiles,
+              editedFiles: [],
+              hadToolExec: false,
+              retryNudged: false
+            });
+            const ghNote = [ghRes.repoPushed ? `repo ${ghRes.repoPushed}` : '', ghRes.docPushed ? ghRes.docPushed : ''].filter(Boolean).join(' | ') || 'checkpoint local salvo';
+            emitProgress(`🟢 **JARVIS-FAST (Etapa 1/2): Roadmap pronto e GitHub atualizado** (${dsSec}s) | ⏸️ Aguardando confirmação do usuário...\n`);
+            deepseekNotice = [
+              `[JARVIS-FAST — ETAPA 1/2 | ROADMAP PARA CONFIRMACAO (${dsSec}s)]: ${roadmapMdPath}`,
+              `[GITHUB CHECKPOINT ETAPA 1]: ${ghNote}`,
+              '',
+              dsPlan.slice(0, 14000),
+              '',
+              'INSTRUCAO OBRIGATORIA DA ETAPA 1 (NAO EXECUTE NADA AINDA): NAO chame write, edit nem exec neste turno. Apresente ao usuario o Roadmap completo acima de forma clara e organizada, informe que o roadmap foi salvo e enviado ao GitHub, e pergunte explicitamente se ele confirma que e exatamente isso que esta buscando para iniciarmos a Etapa 2 (execucao local + GitHub + auditoria no DeepSeek). Lembre brevemente que, se quiser pular esta etapa em futuros pedidos, basta dizer "executar de imediato".'
+            ].join('\n');
+          } else if (awaitingFast) {
+            // JARVIS-FAST Etapa 2 (Confirmado pelo usuario): usa roadmap aprovado e executa na IA local
+            const approvedPath = awaitingFast.state?.roadmapMdPath || awaitingFast.state?.planPath || '';
+            const approvedText = (approvedPath && fs.existsSync(approvedPath)) ? fs.readFileSync(approvedPath, 'utf8') : '';
+            const mergedProjFiles = Array.from(new Set([...(awaitingFast.state?.projectFiles || []), ...projectFiles]));
+            saveFastStateFile(convSlug, {
+              stage: 'executing',
+              sessionKey: activeSessionKey || awaitingFast.state?.sessionKey || '',
+              objective: effectiveObjective,
+              roadmapMdPath: approvedPath || roadmapMdPath,
+              projectFiles: mergedProjFiles,
+              editedFiles: [],
+              hadToolExec: false,
+              retryNudged: false,
+              confirmedAt: new Date().toISOString()
+            });
+            emitProgress(`🟢 **JARVIS-FAST (Etapa 2/2): Confirmação recebida** | 🟡 Executando roadmap na IA local...\n`);
+            const userNote = cleanObjective.length > 25 ? `\n[OBSERVACAO DO USUARIO NA CONFIRMACAO]: ${cleanObjective}` : '';
+            deepseekNotice = [
+              `[JARVIS-FAST — ETAPA 2/2 | EXECUCAO CONFIRMADA]: ${approvedPath || roadmapMdPath}`,
+              '',
+              approvedText.slice(0, 14000),
+              userNote,
+              '',
+              'MODO JARVIS-FAST ETAPA 2: O usuario confirmou o Roadmap acima. Execute AGORA todos os passos com ferramentas nativas (write/edit/exec simples em 1 linha sem $VAR/if/loops/heredoc). Apos concluir as execucoes, faremos automaticamente o checkpoint no GitHub e a auditoria no DeepSeek.'
+            ].join('\n');
+          } else {
+            // JARVIS-FAST execucao imediata (usuario pediu explicitamente para executar de imediato)
+            const fastArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', '--download-dir', dlDir];
+            if (fs.existsSync(REGRAS_PATH)) fastArgs.push('--file', REGRAS_PATH);
+            fastArgs.push('--file', handoffPath);
+            for (const pf of projectFiles.slice(0, 2)) fastArgs.push('--file', pf);
+            fastArgs.push(`Modo JARVIS-FAST (execucao imediata solicitada): Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Forneca diretamente o raciocinio objetivo e os passos/acoes exatas (write/edit ou comando exec simples em 1 linha sem $VAR/if/loops/heredoc) para executar agora ate concluir.`);
+            const dsStarted = Date.now();
+            const { stdout: dsOut } = await withLiveHeartbeat(
+              'JARVIS-FAST (Execução Imediata) -> DeepSeek Web',
+              () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', fastArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 })),
+              `Execução imediata: "${effectiveObjective.slice(0, 120)}"`
+            );
+            const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
+            emitProgress(`🟢 **JARVIS-FAST: raciocínio recebido do DeepSeek** (${dsSec}s) | 🟡 Executando na sequência...\n`);
+            const dsPlan = fixMojibake(String(dsOut || '').trim());
+            deepseekBusyCount = 0;
+            const planDoc = `# Resposta DeepSeek (JARVIS-FAST Execução Imediata, ${convSlug}) — ${new Date().toISOString()}\n\n${dsPlan}\n`;
+            fs.writeFileSync(roadmapMdPath, planDoc, 'utf8');
+            fs.writeFileSync(planPath, planDoc, 'utf8');
+            try { fs.writeFileSync(workspacePlanPath, planDoc, 'utf8'); fs.writeFileSync(latestFallbackPlanPath, planDoc, 'utf8'); } catch {}
+            saveFastStateFile(convSlug, {
+              stage: 'executing',
+              sessionKey: activeSessionKey,
+              objective: effectiveObjective,
+              roadmapMdPath,
+              planPath,
+              projectFiles,
+              editedFiles: [],
+              hadToolExec: false,
+              retryNudged: false
+            });
+            deepseekNotice = `[JARVIS-FAST | EXECUCAO IMEDIATA (${dsSec}s)]: ${planPath}\n\n${dsPlan.slice(0, 16000)}\n\nMODO JARVIS-FAST: Execute diretamente na sequencia com write/edit/exec simples. Ao concluir, faremos automaticamente o GitHub e a auditoria no DeepSeek.`;
+          }
         } else {
         if (resumedRoadmap?.state && !resumedRoadmap.state.auditDone && Array.isArray(resumedRoadmap.state.steps) && resumedRoadmap.state.steps.length > 0) {
           rmSteps = resumedRoadmap.state.steps;
@@ -1841,6 +2026,14 @@ const server = http.createServer(async (req, res) => {
       }
       if (lastActions.length) {
         emitProgress(`\n💻 **Executado:** ${lastActions.map(a => `\`${a}\``).join(' | ')}${touchedFiles.length ? `\n📝 **Arquivo(s) editado(s):** ${touchedFiles.map(f => `\`${f}\``).join(', ')}` : ''}\n`);
+      }
+      if (isFastMode) {
+        const curFast = readFastStateFile(convSlug);
+        saveFastStateFile(convSlug, {
+          stage: curFast?.stage || 'executing',
+          hadToolExec: true,
+          editedFiles: Array.from(new Set([...(curFast?.editedFiles || []), ...touchedFiles]))
+        });
       }
 
       // Anti-loop: detect identical repeated tool_calls across recent assistant turns
@@ -1997,14 +2190,18 @@ const server = http.createServer(async (req, res) => {
       const startedTools = Date.now();
       const gateMsg = {
         role: 'system',
-        content: [
-          'EXIGÊNCIAS OBRIGATÓRIAS DE AVANÇO E ENTREGA:',
-          '1) NUNCA pare por erros de ferramenta/rede: para TUDO o que for fazer, quebre em Roadmap Recursivo (Macro -> Sub-etapas -> Micro-passos atômicos 1 -> 1.1 -> 1.1.1), interprete o que já foi entregue e avance um micro-passo por vez. PROIBIDO chamar sessions_yield ou tool_search em loop; use write/edit/read/exec diretamente.',
-          '2) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
-          '3) PROIBIDO fazer git push antes de validar sintaxe + concluir Etapa C1 (8 auditorias individuais em --new, 1 critério por vez) + Etapa C2 (auditoria global secreta em --new pedindo 10/10 nos 8 quesitos até todos > 9/10, máximo 10 ciclos), salvando *-deepseek-review.md.',
-          '4) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
-          '5) Na resposta final, SEMPRE mostre com emojis coloridos (🟢/🟡/🔵/🔴/⚪) + qual IA processou + tempo gasto: "## 🗺️ Roteiro e Etapas Executadas", "## 🚀 Roadmap de Execução" detalhado e "## 📦 Arquivos Gerados" com links clicáveis de download.'
-        ].join(' ')
+        content: isFastMode
+          ? (fastStage === 'awaiting_confirmation'
+              ? 'MODO JARVIS-FAST (ETAPA 1 — ROADMAP E CONFIRMACAO): NAO execute ferramentas (write/edit/exec). Apresente o Roadmap completo elaborado para o objetivo do usuario, informe que o checkpoint foi salvo no GitHub e peca confirmacao explicita antes de executar.'
+              : 'MODO JARVIS-FAST (ETAPA 2 — EXECUCAO + GITHUB + AUDITORIA): Execute objetivamente os passos do roadmap aprovado usando write/edit/exec simples em 1 linha (sem $VAR, |, ||, &&, ; ou 2>&1). Apos concluir, o sistema atualizara o GitHub e enviara os resultados ao DeepSeek para auditoria final.')
+          : [
+              'EXIGÊNCIAS OBRIGATÓRIAS DE AVANÇO E ENTREGA:',
+              '1) NUNCA pare por erros de ferramenta/rede: para TUDO o que for fazer, quebre em Roadmap Recursivo (Macro -> Sub-etapas -> Micro-passos atômicos 1 -> 1.1 -> 1.1.1), interprete o que já foi entregue e avance um micro-passo por vez. PROIBIDO chamar sessions_yield ou tool_search em loop; use write/edit/read/exec diretamente.',
+              '2) Antes de cada comando, valide fatos/sintaxe e garanta confiança >= 9/10.',
+              '3) PROIBIDO fazer git push antes de validar sintaxe + concluir Etapa C1 (8 auditorias individuais em --new, 1 critério por vez) + Etapa C2 (auditoria global secreta em --new pedindo 10/10 nos 8 quesitos até todos > 9/10, máximo 10 ciclos), salvando *-deepseek-review.md.',
+              '4) Repositório de entrega DEVE ser PÚBLICO (--public), na branch main (git branch -M main), com README.md + logs .md e GitHub Pages ativado se houver HTML.',
+              '5) Na resposta final, SEMPRE mostre com emojis coloridos (🟢/🟡/🔵/🔴/⚪) + qual IA processou + tempo gasto: "## 🗺️ Roteiro e Etapas Executadas", "## 🚀 Roadmap de Execução" detalhado e "## 📦 Arquivos Gerados" com links clicáveis de download.'
+            ].join(' ')
       };
       const activeRefs = pendingRefinementsBySlug.get(convSlug) || [];
       const refSystemMsg = activeRefs.length
@@ -2015,7 +2212,10 @@ const server = http.createServer(async (req, res) => {
       const BLOCKED_LOOP_TOOLS = new Set(['sessions_yield', 'tool_search', 'tool_describe', 'session_project', 'memory_search', 'ask_user', 'dashboard', 'portal', 'presence', 'screen']);
       const rawTools = Array.isArray(body.tools) ? body.tools : [];
       const hasCoreExecTools = rawTools.some(t => ['write', 'edit', 'exec'].includes(t?.function?.name));
-      const filteredTools = hasCoreExecTools ? rawTools.filter(t => !BLOCKED_LOOP_TOOLS.has(t?.function?.name)) : rawTools;
+      const filteredTools = (isFastMode && fastStage === 'awaiting_confirmation')
+        ? []
+        : (hasCoreExecTools ? rawTools.filter(t => !BLOCKED_LOOP_TOOLS.has(t?.function?.name)) : rawTools);
+      if (!filteredTools.length) { delete gatedBody.tools; delete gatedBody.tool_choice; }
       const tryParseTextToolCall = (rawTxt, toolsList) => {
         const allowed = new Set((toolsList || []).map(t => t?.function?.name).filter(Boolean));
         if (!allowed.size) return null;
@@ -2136,16 +2336,26 @@ const server = http.createServer(async (req, res) => {
                   recordTelemetry(nodeName, provName, modelName, 0, 0, null, Date.now() - startedTools, 'ok');
                   return res.end();
                 }
-                if (retryFn) {
+                if (retryFn && !(isFastMode && fastStage === 'awaiting_confirmation')) {
                   try {
-                    const rmCheckFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
-                    const rmSt = fs.existsSync(rmCheckFile) ? JSON.parse(fs.readFileSync(rmCheckFile, 'utf8')) : null;
-                    const looksLikePromisedAction = /(?:vou\s+(?:tentar|executar|rodar|fazer|continuar|aplicar|corrigir)|agora\s+vou|i will|let me)\b/i.test(textAcc);
-                    if ((rmSt && !rmSt.auditDone && Number(rmSt.currentStep || 1) <= Number(rmSt.totalSteps || 1)) || (lastMsg?.role === 'tool' && looksLikePromisedAction)) {
-                      const effSt = rmSt || { currentStep: 1, totalSteps: 1, convSlug };
-                      logEvent('', '', 'warn', `Auto-continuacao: ${provName}/${modelName} respondeu texto sem tool_calls no Passo ${effSt.currentStep}/${effSt.totalSteps}; reenviando.`);
-                      const okRetry = await retryFn(effSt);
-                      if (okRetry) return;
+                    if (isFastMode && fastStage === 'executing') {
+                      const fSt = readFastStateFile(convSlug);
+                      if (fSt && !fSt.hadToolExec && !fSt.retryNudged && lastMsg?.role !== 'tool') {
+                        saveFastStateFile(convSlug, { retryNudged: true });
+                        logEvent('', '', 'warn', `JARVIS-FAST Etapa 2: ${provName}/${modelName} respondeu texto sem tool_calls; solicitando execucao.`);
+                        const okFastRetry = await retryFn({ currentStep: 1, totalSteps: 1, convSlug }, 'EXECUCAO CONFIRMADA NO JARVIS-FAST: Execute AGORA as acoes do roadmap usando ferramentas nativas (write, edit ou exec em 1 linha) antes de concluir.');
+                        if (okFastRetry) return;
+                      }
+                    } else if (!isFastMode) {
+                      const rmCheckFile = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans', `${convSlug}-roadmap.json`);
+                      const rmSt = fs.existsSync(rmCheckFile) ? JSON.parse(fs.readFileSync(rmCheckFile, 'utf8')) : null;
+                      const looksLikePromisedAction = /(?:vou\s+(?:tentar|executar|rodar|fazer|continuar|aplicar|corrigir)|agora\s+vou|i will|let me)\b/i.test(textAcc);
+                      if ((rmSt && !rmSt.auditDone && Number(rmSt.currentStep || 1) <= Number(rmSt.totalSteps || 1)) || (lastMsg?.role === 'tool' && looksLikePromisedAction)) {
+                        const effSt = rmSt || { currentStep: 1, totalSteps: 1, convSlug };
+                        logEvent('', '', 'warn', `Auto-continuacao: ${provName}/${modelName} respondeu texto sem tool_calls no Passo ${effSt.currentStep}/${effSt.totalSteps}; reenviando.`);
+                        const okRetry = await retryFn(effSt);
+                        if (okRetry) return;
+                      }
                     }
                   } catch {}
                 }
@@ -2249,6 +2459,53 @@ const server = http.createServer(async (req, res) => {
                     continue;
                   }
                 }
+              } else if (sawTextContent && !sawToolCalls && isFastMode && fastStage === 'executing') {
+                // JARVIS-FAST Etapa 2 (pos-execucao): atualiza GitHub -> sobe resultados para auditoria no DeepSeek -> reporta -> atualiza GitHub
+                let fastAuditBlock = '';
+                try {
+                  const fSt = readFastStateFile(convSlug);
+                  const fastTargets = Array.from(new Set([...(fSt?.editedFiles || []), ...(fSt?.projectFiles || [])])).filter(f => f && fs.existsSync(f)).slice(0, 2);
+                  emitProgress(`\n🟡 **JARVIS-FAST (Etapa 2/2)** — Atualizando GitHub e enviando resultados para auditoria no DeepSeek...\n`);
+                  const ghPre = await syncFastGitHubCheckpoint(convSlug, 'etapa-2-pos-execucao', null, fastTargets);
+                  let latestExecLog = '';
+                  try {
+                    const logs = fs.readdirSync(HANDOFFS_DIR)
+                      .filter(f => f.includes(`-${convSlug}-exec-log.md`))
+                      .map(f => ({ p: path.join(HANDOFFS_DIR, f), m: fs.statSync(path.join(HANDOFFS_DIR, f)).mtimeMs }))
+                      .sort((a, b) => b.m - a.m);
+                    if (logs[0]) latestExecLog = logs[0].p;
+                  } catch {}
+                  const fastAuditPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-fast-audit.md`);
+                  const faArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new'];
+                  if (fs.existsSync(REGRAS_PATH)) faArgs.push('--file', REGRAS_PATH);
+                  if (fSt?.roadmapMdPath && fs.existsSync(fSt.roadmapMdPath)) faArgs.push('--file', fSt.roadmapMdPath);
+                  if (latestExecLog && fs.existsSync(latestExecLog)) faArgs.push('--file', latestExecLog);
+                  for (const ft of fastTargets) faArgs.push('--file', ft);
+                  faArgs.push(`Auditoria JARVIS-FAST Pos-Execucao: Compare os resultados, logs e arquivos anexados com o objetivo "${effectiveObjective.slice(0, 180)}" e o roadmap aprovado. Responda objetivamente: (1) Deu tudo certo ou precisa ser feito mais alguma coisa? (2) Liste eventuais erros, pendencias ou proximos passos necessarios.`);
+                  const tFa0 = Date.now();
+                  const { stdout: faOut } = await withLiveHeartbeat(
+                    'JARVIS-FAST Etapa 2/2 -> Auditoria DeepSeek Web (--new)',
+                    () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', faArgs, { timeout: 150000, maxBuffer: 2 * 1024 * 1024 })),
+                    `Auditoria pós-execução (${convSlug})`
+                  );
+                  const faSec = ((Date.now() - tFa0) / 1000).toFixed(1);
+                  const faTxt = fixMojibake(String(faOut || '').trim());
+                  fs.writeFileSync(fastAuditPath, `# Auditoria JARVIS-FAST (${convSlug}) — ${new Date().toISOString()}\n\n${faTxt}\n`, 'utf8');
+                  const ghPost = await syncFastGitHubCheckpoint(convSlug, 'etapa-2-auditoria', fastAuditPath, fastTargets);
+                  saveFastStateFile(convSlug, { stage: 'done', auditPath: fastAuditPath });
+                  const faUrl = makeDownloadUrl(fastAuditPath);
+                  const ghLine = [ghPre.repoPushed || ghPost.repoPushed ? `repo \`${ghPre.repoPushed || ghPost.repoPushed}\`` : '', ghPost.docPushed ? `doc \`${ghPost.docPushed}\`` : ''].filter(Boolean).join(' | ') || 'atualizado localmente';
+                  fastAuditBlock = fixMojibake(`\n\n---\n\n## 🔍 Auditoria Pós-Execução (JARVIS-FAST — DeepSeek Web, ${faSec}s)\n- **GitHub:** ${ghLine}\n${faUrl ? `- **Parecer completo:** [Baixar ${path.basename(fastAuditPath)}](${faUrl})\n` : ''}\n${faTxt.slice(0, 1800)}\n`);
+                } catch (faErr) {
+                  logEvent('', '', 'warn', `[JARVIS_FAST_AUDIT_ERR] ${String(faErr?.message || faErr).slice(0, 160)}`);
+                }
+                if (fastAuditBlock) {
+                  flushPending();
+                  const extraChunk = `data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: fastAuditBlock }, finish_reason: null }] })}\n\n`;
+                  const idx = chunkStr.indexOf('data: [DONE]');
+                  res.write(chunkStr.slice(0, idx) + extraChunk + chunkStr.slice(idx));
+                  continue;
+                }
               }
             }
           }
@@ -2256,10 +2513,10 @@ const server = http.createServer(async (req, res) => {
             if (textAcc.trim().length >= 16 && !/^\s*(?:\{|```)/.test(textAcc)) {
               flushPending();
               res.write(Buffer.from(value));
-            } else if (!isFastMode) {
+            } else {
               pendingBuffer.push(Buffer.from(value));
             }
-          } else if (!isFastMode) {
+          } else {
             res.write(Buffer.from(value));
           }
         }
