@@ -32,6 +32,7 @@ function loadEnvVar(name) {
 const FREELM_KEY = loadEnvVar('FREELM_SERVER_KEY');
 const GATEWAY_PW = loadEnvVar('OPENCLAW_GATEWAY_PASSWORD');
 let lastActiveConvSlug = 'conversa-jarvis';
+let lastActiveSessionKey = '';
 let deepseekQueue = Promise.resolve();
 const enqueueDeepSeek = (fn) => {
   const next = deepseekQueue.then(fn, fn);
@@ -779,23 +780,45 @@ const server = http.createServer(async (req, res) => {
       req.on('close', stopKeepalive);
     }
 
+    const sessionKeyMatch = String(lastUserRaw || '').match(/"sessionKey"\s*:\s*"([^"]+)"/i);
+    if (sessionKeyMatch?.[1]) lastActiveSessionKey = sessionKeyMatch[1];
+    const activeSessionKey = sessionKeyMatch?.[1] || body?.session_key || lastActiveSessionKey || 'agent:main:dashboard:dual-en-es-clean-20261226';
+    const injectUiStatus = (uiMsg) => {
+      if (!activeSessionKey || isLiveVoice || isInternalUtility) return;
+      try {
+        const paramsJson = JSON.stringify({ sessionKey: activeSessionKey, message: fixMojibake(String(uiMsg || '').slice(0, 900)) });
+        execFile('C:\\ai-server\\node24\\node.exe', [
+          'C:\\ai-server\\openclaw\\node_modules\\openclaw\\openclaw.mjs',
+          'gateway', 'call', 'chat.inject', '--params', paramsJson, '--timeout', '5000'
+        ], { timeout: 6000 }, () => {});
+      } catch {}
+    };
     const tsTag = new Date().toISOString().replace(/[:.]/g, '-');
     const turnStartedAt = Date.now();
     const fmtClock = () => new Date().toLocaleTimeString('pt-BR', { hour12: false });
     const fmtElapsed = (sinceMs = turnStartedAt) => `${((Date.now() - sinceMs) / 1000).toFixed(1)}s`;
     const emitTimed = (msg, sinceMs = turnStartedAt) => emitProgress(`[${fmtClock()} | +${fmtElapsed(sinceMs)}] ${msg}`);
-    const withLiveHeartbeat = async (label, fn) => {
+    const withLiveHeartbeat = async (label, fn, sentSummary = '') => {
       const t0 = Date.now();
+      const startMsg = `🟡 [${fmtClock()} | +0.0s] **${label}**${sentSummary ? `\n📤 **Enviado:** ${fixMojibake(sentSummary)}` : ''}\n⏳ **Aguardando resposta...**`;
       emitTimed(`🟡 **Iniciando:** ${label}...\n`, t0);
+      injectUiStatus(startMsg);
+      let tick = 0;
       const hb = setInterval(() => {
-        emitTimed(`⏳ **Em andamento:** ${label} (decorridos ${fmtElapsed(t0)})...\n`, t0);
+        tick++;
+        emitTimed(`⏳ **Em andamento:** ${label} (aguardando há ${fmtElapsed(t0)})...\n`, t0);
+        if (tick % 2 === 0 || /DeepSeek/i.test(label)) {
+          injectUiStatus(`⏳ [${fmtClock()} | +${fmtElapsed(t0)}] **Aguardando resposta:** ${label} (aguardando há **${fmtElapsed(t0)}**)...`);
+        }
       }, 10000);
       try {
         const resVal = await fn();
         emitTimed(`🟢 **Concluído:** ${label} em **${fmtElapsed(t0)}**\n`, t0);
+        injectUiStatus(`🟢 [${fmtClock()} | +${fmtElapsed(t0)}] **Concluído:** ${label} em **${fmtElapsed(t0)}**`);
         return resVal;
       } catch (err) {
         emitTimed(`🔴 **Falhou:** ${label} após **${fmtElapsed(t0)}** (${String(err?.message || err).slice(0, 80)})\n`, t0);
+        injectUiStatus(`🔴 [${fmtClock()} | +${fmtElapsed(t0)}] **Falhou:** ${label} após **${fmtElapsed(t0)}**`);
         throw err;
       } finally {
         clearInterval(hb);
@@ -1188,7 +1211,11 @@ const server = http.createServer(async (req, res) => {
           for (const pf of projectFiles) rmArgs.push('--file', pf);
           rmArgs.push('Leia regras.md, o handoff .md e os arquivos do projeto anexados. Nesta 1a chamada, elabore SOMENTE um Roadmap numerado calibrado pela complexidade (simples: 3-4 passos; media: 5-8 passos; complexa: 8-15 passos atomicos) dividido explicitamente em 3 trilhas: (1) Roadmap do DeepSeek (Planejamento passo a passo), (2) Roadmap do OpenClaw (Execucao local, sintaxe e GitHub) e (3) Roadmap da Auditoria (QA 10/10 ate > 9/10). NAO gere o codigo final agora — apenas o Roadmap.');
           const rmStarted = Date.now();
-          const { stdout: rmOut } = await withLiveHeartbeat('DeepSeek Web (Fase A: Roadmap)', () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 })));
+          const { stdout: rmOut } = await withLiveHeartbeat(
+            'DeepSeek Web (Fase A: Roadmap)',
+            () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', rmArgs, { timeout: 240000, maxBuffer: 4 * 1024 * 1024 })),
+            `Objetivo: "${effectiveObjective.slice(0, 120)}" + regras.md + handoff.md`
+          );
           rmSec = ((Date.now() - rmStarted) / 1000).toFixed(1);
           const rmText = fixMojibake(String(rmOut || '').trim());
           fs.writeFileSync(roadmapMdPath, `# Roadmap Detalhado (${convSlug}) — ${new Date().toISOString()}\n\n${rmText}\n`, 'utf8');
@@ -1214,11 +1241,15 @@ const server = http.createServer(async (req, res) => {
         }
         dsArgs.push(`${resumedRoadmap ? 'Retomando a tarefa em andamento. ' : ''}Objetivo Geral: "${effectiveObjective.slice(0, 260)}". Agora execute o PASSO ${activeStep}/${totalSteps} do Roadmap acima: "${stepDesc}". Seja ULTRA OBJETIVO (maximo 35 linhas / 2200 caracteres, sem textao nem varios blocos pequenos): forneca apenas a acao exata para tool write/edit ou 1 comando simples de 1 linha (NUNCA use $VAR, if, loops ou heredoc no exec).`);
         const dsStarted = Date.now();
-        const { stdout: dsOut } = await withLiveHeartbeat(`DeepSeek Web (Passo ${activeStep}/${totalSteps})`, () => enqueueDeepSeek(() => execFileAsync(
-          'C:\\ai-server\\node24\\node.exe',
-          dsArgs,
-          { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }
-        )));
+        const { stdout: dsOut } = await withLiveHeartbeat(
+          `DeepSeek Web (Passo ${activeStep}/${totalSteps})`,
+          () => enqueueDeepSeek(() => execFileAsync(
+            'C:\\ai-server\\node24\\node.exe',
+            dsArgs,
+            { timeout: 240000, maxBuffer: 4 * 1024 * 1024 }
+          )),
+          `Passo ${activeStep}/${totalSteps}: "${String(stepDesc || '').slice(0, 120)}"`
+        );
         const dsSec = ((Date.now() - dsStarted) / 1000).toFixed(1);
         emitProgress(`🟢 **Passo ${activeStep}/${totalSteps} recebido do DeepSeek** (${dsSec}s) | 🟡 Iniciando execução...\n`);
         const dsPlan = fixMojibake(String(dsOut || '').trim());
@@ -1590,7 +1621,11 @@ const server = http.createServer(async (req, res) => {
                         if (fs.existsSync(REGRAS_PATH)) revArgs.push('--file', REGRAS_PATH);
                         revArgs.push('--file', auditTargets[0], `Audite rigorosamente o arquivo completo anexado contra o objetivo '${effectiveObjective.slice(0, 160)}' e regras.md buscando nota 10/10 em tudo. De uma nota explicita de 0 a 10 para cada um dos 8 quesitos: Estrutura de codigo, Otimizacao, Layout, Frontend, Backend, UX, Copy e Mobile, alem da Nota Geral (0 a 10), e aponte todas as melhorias necessarias para atingir 10/10 em cada quesito.`);
                         const tRev0 = Date.now();
-                        const { stdout: revOut } = await withLiveHeartbeat('Fase C: Auditoria 10/10 (8 quesitos) no DeepSeek Web', () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', revArgs, { timeout: 150000, maxBuffer: 2 * 1024 * 1024 })));
+                        const { stdout: revOut } = await withLiveHeartbeat(
+                          'Fase C: Auditoria 10/10 (8 quesitos) no DeepSeek Web',
+                          () => enqueueDeepSeek(() => execFileAsync('C:\\ai-server\\node24\\node.exe', revArgs, { timeout: 150000, maxBuffer: 2 * 1024 * 1024 })),
+                          `Auditoria completa de ${path.basename(auditTargets[0])} (8 quesitos)`
+                        );
                         const revSec = ((Date.now() - tRev0) / 1000).toFixed(1);
                         const revTxt = fixMojibake(String(revOut || '').trim());
                         fs.writeFileSync(revPath, `# Auditoria Final DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n${revTxt}\n`, 'utf8');
