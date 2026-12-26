@@ -347,7 +347,7 @@ function recordTelemetry(node, provider, modelId, evalCount, evalNs, genTps, tot
 const PREFERRED_MODELS = {
   'ollama-avell': {
     code: ['qwen2.5-coder:3b', 'qwen2.5-coder:1.5b', 'qwen2.5:1.5b'],
-    reasoning: ['exaone-deep:2.4b', 'deepseek-r1:1.5b', 'lfm2.5-thinking:1.2b'],
+    reasoning: ['qwen2.5-coder:3b', 'deepseek-r1:1.5b', 'lfm2.5-thinking:1.2b'],
     orchestration: ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b'],
     general: ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b', 'gemma3:1b']
   },
@@ -1670,6 +1670,28 @@ loadInitial().then(connectSSE);
       ? (findFastStateByStage('executing', activeSessionKey) || findFastStateByStage('preparing_files', activeSessionKey))
       : null;
     const resumedRoadmap = ((!isFastMode || (!awaitingFast && !anyActiveFastOnContinue)) && (isContinuePrompt(cleanObjective) || isNativeGoalContinue)) ? findLatestActiveRoadmap() : null;
+    const callSecondaryPlanner = async (objectiveTxt, extraCtx = '') => {
+      try {
+        const pRes = await withLiveHeartbeat('Planejador Secundário FreeLM (70B+/reasoning)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+          body: JSON.stringify({
+            model: 'reasoning',
+            stream: false,
+            max_tokens: 1800,
+            messages: [
+              { role: 'system', content: 'Voce e o Planejador Secundario (modelos 70B/120B/550B). Elabore um plano tecnico objetivo, numerado e direto com arquivos reais, backup antes de editar, comandos em 1 linha e validacao final. Nao invente caminhos.' },
+              { role: 'user', content: `Objetivo: ${redactSecrets(String(objectiveTxt || '').slice(0, 600))}\n\n${redactSecrets(String(extraCtx || '').slice(0, 4500))}` }
+            ]
+          }),
+          signal: AbortSignal.timeout(35000)
+        }));
+        if (!pRes.ok) return '';
+        const pj = await pRes.json().catch(() => null);
+        return fixMojibake(String(pj?.choices?.[0]?.message?.content || '').trim());
+      } catch { return ''; }
+    };
+
     const assessDeepSeekVitality = (stage, ctx = {}) => {
       const obj = String(ctx.objective || effectiveObjective || '');
       const isStructurallyComplex = /\b(?:arquitetura|criar\s+(?:um|uma|o|a)?\s*(?:site|landing|pagina|app|sistema|plataforma|painel|api|bot|plugin|mcp)|multi[-\s]?arquivo|fivem|airdrop|vps|debug|corrigir\s+bug|investigar\s+erro|refatorar)\b/i.test(obj) || (Array.isArray(ctx.projectFiles) && ctx.projectFiles.length >= 2);
@@ -1879,7 +1901,7 @@ loadInitial().then(connectSSE);
       const synthUser = redactSecrets(`Última mensagem do usuário: "${safeLatest}"\n\nSkills disponíveis (Superpowers & Ponytails):\n${skillsCtx || '(padrão)'}\n\nHistórico da conversa no OpenClaw:\n${effectiveTranscript || '(primeira mensagem da conversa)'}`);
 
       // 1) Tenta Avell GPU local primeiro (ilimitado, zero cota de nuvem)
-      for (const m of ['qwen2.5:1.5b', 'exaone-deep:2.4b']) {
+      for (const m of ['qwen2.5:1.5b', 'qwen2.5-coder:1.5b']) {
         try {
           const aRes = await fetch('http://127.0.0.1:11435/v1/chat/completions', {
             method: 'POST',
@@ -2109,6 +2131,13 @@ loadInitial().then(connectSSE);
             const planVital = assessDeepSeekVitality('planning', { objective: effectiveObjective, projectFiles, hasExistingPlan: fs.existsSync(roadmapMdPath) });
             if (!planVital.vital) {
               logEvent('', '', 'info', `[DEEPSEEK_ECONOMY] Pulando Etapa 1 DeepSeek (${planVital.reason}).`);
+              const needsSecPlan = !fs.existsSync(roadmapMdPath) && effectiveObjective.length >= 60;
+              const secPlan = needsSecPlan ? await callSecondaryPlanner(effectiveObjective, smartSummary || '') : '';
+              if (secPlan) {
+                try {
+                  fs.writeFileSync(roadmapMdPath, `# Plano Secundário (FreeLM 70B+/reasoning, ${convSlug}) — ${new Date().toISOString()}\n\n${secPlan}\n`, 'utf8');
+                } catch {}
+              }
               saveFastStateFile(convSlug, {
                 stage: 'executing',
                 sessionKey: activeSessionKey,
@@ -2120,8 +2149,10 @@ loadInitial().then(connectSSE);
                 hadToolExec: false,
                 retryNudged: false
               });
-              emitProgress(`🟢 **JARVIS-FAST (${planVital.reason})** | 🟡 Executando direto no FreeLM/Avell...\n`);
-              deepseekNotice = `[JARVIS-FAST — EXECUCAO DIRETA ECONOMICA (${planVital.reason})]:\nObjetivo: "${effectiveObjective.slice(0, 320)}"\nExecute com ferramentas nativas (read/write/edit/exec simples). Siga o protocolo de backup antes de editar.`;
+              emitProgress(`🟢 **JARVIS-FAST (${secPlan ? 'Planejador Secundário 70B+' : planVital.reason})** | 🟡 Executando direto no FreeLM/Avell...\n`);
+              deepseekNotice = secPlan
+                ? `[JARVIS-FAST — PLANO SECUNDARIO (70B+/reasoning, 0 DeepSeek)]:\n${secPlan.slice(0, 6000)}\n\nExecute agora seguindo o plano acima com ferramentas nativas e backup antes de editar.`
+                : `[JARVIS-FAST — EXECUCAO DIRETA ECONOMICA (${planVital.reason})]:\nObjetivo: "${effectiveObjective.slice(0, 320)}"\nExecute com ferramentas nativas (read/write/edit/exec simples). Siga o protocolo de backup antes de editar.`;
             } else {
             // JARVIS-FAST Etapa 1: Elabora Roadmap completo no DeepSeek, atualiza GitHub e pede confirmacao do usuario
             const fastArgs = ['C:\\ai-server\\scripts\\deepseek-web.mjs', '--new', '--download-dir', dlDir];
