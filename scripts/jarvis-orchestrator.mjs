@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { fetchWebContext } from './web-browse.mjs';
+import { runAdversarialReview } from './adversarial-review.mjs';
 
 const execFileAsync = promisify(execFile);
 const HOST = '127.0.0.1';
@@ -1672,6 +1673,18 @@ loadInitial().then(connectSSE);
     const resumedRoadmap = ((!isFastMode || (!awaitingFast && !anyActiveFastOnContinue)) && (isContinuePrompt(cleanObjective) || isNativeGoalContinue)) ? findLatestActiveRoadmap() : null;
     const callSecondaryPlanner = async (objectiveTxt, extraCtx = '') => {
       try {
+        if (/\b(?:fivem|lua|qbcore|qbox|esx|bug|corrigir|script|patch|codigo|powershell)\b/i.test(String(objectiveTxt || ''))) {
+          const ar = await withLiveHeartbeat('Revisão Adversarial (3 Camadas: Local + Revisor + Crítico)', () =>
+            runAdversarialReview({ objective: objectiveTxt, contextSnippet: extraCtx, freelmKey: FREELM_KEY })
+          );
+          if (ar?.ok) {
+            const arHeader = `[REVISAO ADVERSARIAL 3 CAMADAS (${ar.candidateCount} candidatos locais, votos=${ar.topVote}, ${ar.elapsedSec}s, status=${ar.escalated ? 'CONTESTACAO->ARBITRO' : 'APROVADO'})]`;
+            if (!ar.escalated) {
+              return `${arHeader}\n\n${ar.reviewTxt || ar.summary || ''}\n\n[CRITICA]:\n${ar.criticTxt || ''}`.trim();
+            }
+            extraCtx = `${extraCtx}\n\n${arHeader}\n${ar.reviewTxt || ''}\n\n${ar.criticTxt || ''}`;
+          }
+        }
         const pRes = await withLiveHeartbeat('Planejador Secundário FreeLM (70B+/reasoning)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
