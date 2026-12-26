@@ -780,9 +780,14 @@ const server = http.createServer(async (req, res) => {
       req.on('close', stopKeepalive);
     }
 
+    const redactSecrets = (txt) => String(txt || '')
+      .replace(/(ghp_|gho_|ghu_|ghs_|sk-|xox[bp]-)[A-Za-z0-9_\-]{10,}/g, '$1***REDACTED***')
+      .replace(/(PASSWORD|TOKEN|KEY|SECRET|PASS)\s*([=:])\s*([^\s"'`]{6,})/gi, '$1$2***REDACTED***');
+    const headerSessionKey = String(req.headers['x-openclaw-session-key'] || '').trim();
     const sessionKeyMatch = String(lastUserRaw || '').match(/"sessionKey"\s*:\s*"([^"]+)"/i);
-    if (sessionKeyMatch?.[1]) lastActiveSessionKey = sessionKeyMatch[1];
-    const activeSessionKey = sessionKeyMatch?.[1] || body?.session_key || lastActiveSessionKey || 'agent:main:dashboard:dual-en-es-clean-20261226';
+    if (headerSessionKey) lastActiveSessionKey = headerSessionKey;
+    else if (sessionKeyMatch?.[1]) lastActiveSessionKey = sessionKeyMatch[1];
+    const activeSessionKey = headerSessionKey || sessionKeyMatch?.[1] || body?.session_key || lastActiveSessionKey || '';
     const injectUiStatus = (uiMsg) => {
       if (!activeSessionKey || isLiveVoice || isInternalUtility) return;
       try {
@@ -807,7 +812,7 @@ const server = http.createServer(async (req, res) => {
       const hb = setInterval(() => {
         tick++;
         emitTimed(`⏳ **Em andamento:** ${label} (aguardando há ${fmtElapsed(t0)})...\n`, t0);
-        if (tick % 2 === 0 || /DeepSeek/i.test(label)) {
+        if (tick % 3 === 0) {
           injectUiStatus(`⏳ [${fmtClock()} | +${fmtElapsed(t0)}] **Aguardando resposta:** ${label} (aguardando há **${fmtElapsed(t0)}**)...`);
         }
       }, 10000);
@@ -875,7 +880,7 @@ const server = http.createServer(async (req, res) => {
     };
 
     const cleanObjective = extractHumanObjective(lastUserRaw);
-    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
+    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:|openclaw exec completion|exec completed/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
     const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
     const findLatestActiveRoadmap = () => {
       const plansDir = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans';
@@ -957,12 +962,18 @@ const server = http.createServer(async (req, res) => {
         const plansDir = 'C:\\ai-server\\workspaces\\ia-first\\.jarvis-plans';
         if (!fs.existsSync(plansDir)) fs.mkdirSync(plansDir, { recursive: true });
         const wsBcPath = path.join(plansDir, `${safeSlug}-bigcontext.md`);
-        const bodyTxt = Array.isArray(msgsOrText)
+        const hashFile = path.join(plansDir, `${safeSlug}-bigcontext.sha1`);
+        const bodyTxt = redactSecrets(Array.isArray(msgsOrText)
           ? msgsOrText.map((m, i) => `### [${i + 1}] ${m?.role || 'msg'}\n${fixMojibake(typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content || ''))}`).join('\n\n')
-          : fixMojibake(String(msgsOrText || ''));
+          : fixMojibake(String(msgsOrText || '')));
+        const hash = crypto.createHash('sha1').update(bodyTxt).digest('hex');
+        if (fs.existsSync(hashFile) && fs.readFileSync(hashFile, 'utf8').trim() === hash && fs.existsSync(wsBcPath)) {
+          return { bcPath: wsBcPath, wsBcPath };
+        }
         const doc = `# BigContext Pré-Compactação (${safeSlug}) — ${new Date().toISOString()}\n\n- **Motivo:** ${reason}\n- **Workspace:** \`${wsBcPath}\`\n\n---\n\n${bodyTxt}\n`;
         fs.writeFileSync(bcPath, doc, 'utf8');
         fs.writeFileSync(wsBcPath, doc, 'utf8');
+        fs.writeFileSync(hashFile, hash, 'utf8');
         logEvent('', '', 'info', `BigContext salvo antes da compactação (${path.basename(bcPath)}, ${Buffer.byteLength(doc, 'utf8')}b).`);
         return { bcPath, wsBcPath };
       } catch {
@@ -1062,27 +1073,7 @@ const server = http.createServer(async (req, res) => {
       ].join('\n');
       const synthUser = `Última mensagem do usuário: "${latestMsg}"\n\nSkills disponíveis (Superpowers & Ponytails):\n${skillsCtx || '(padrão)'}\n\nHistórico da conversa no OpenClaw:\n${effectiveTranscript || '(primeira mensagem da conversa)'}`;
 
-      // 1) Tenta FreeLM rápido (nuvem)
-      try {
-        const fRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-          body: JSON.stringify({
-            model: 'fast',
-            stream: false,
-            max_tokens: 700,
-            messages: [{ role: 'system', content: synthSystem }, { role: 'user', content: synthUser }]
-          }),
-          signal: AbortSignal.timeout(15000)
-        });
-        if (fRes.ok) {
-          const fj = await fRes.json().catch(() => null);
-          const ft = fj?.choices?.[0]?.message?.content?.trim();
-          if (ft && ft.length > 40) return { text: ft, modelUsed: `freelm/fast${hermesNote}`, durationSec: ((Date.now() - synthStarted) / 1000).toFixed(1) };
-        }
-      } catch {}
-
-      // 2) Fallback na Avell (qwen2.5:1.5b ou exaone-deep:2.4b, keep_alive: 0)
+      // 1) Tenta Avell GPU local primeiro (ilimitado, zero cota de nuvem)
       for (const m of ['qwen2.5:1.5b', 'exaone-deep:2.4b']) {
         try {
           const aRes = await fetch('http://127.0.0.1:11435/v1/chat/completions', {
@@ -1104,6 +1095,26 @@ const server = http.createServer(async (req, res) => {
           }
         } catch {}
       }
+
+      // 2) Fallback para FreeLM rápido (nuvem) somente se Avell falhar
+      try {
+        const fRes = await fetch('http://127.0.0.1:4000/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+          body: JSON.stringify({
+            model: 'fast',
+            stream: false,
+            max_tokens: 700,
+            messages: [{ role: 'system', content: synthSystem }, { role: 'user', content: synthUser }]
+          }),
+          signal: AbortSignal.timeout(15000)
+        });
+        if (fRes.ok) {
+          const fj = await fRes.json().catch(() => null);
+          const ft = fj?.choices?.[0]?.message?.content?.trim();
+          if (ft && ft.length > 40) return { text: ft, modelUsed: `freelm/fast${hermesNote}`, durationSec: ((Date.now() - synthStarted) / 1000).toFixed(1) };
+        }
+      } catch {}
       return { text: '', modelUsed: `heuristico-local${hermesNote}`, durationSec: ((Date.now() - synthStarted) / 1000).toFixed(1) };
     };
 
@@ -1306,7 +1317,7 @@ const server = http.createServer(async (req, res) => {
     // 2. Tool / PS result turn -> save timestamped exec log .md; if failed/incomplete, consult DeepSeek with regras.md + exec-log.md for next steps
     if (!isLiveVoice && !isInternalUtility && lastMsg?.role === 'tool') {
       const execLogPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-exec-log.md`);
-      const toolOut = fixMojibake(String(typeof lastMsg.content === 'string' ? lastMsg.content : JSON.stringify(lastMsg.content || ''))).slice(0, 4000);
+      const toolOut = redactSecrets(fixMojibake(String(typeof lastMsg.content === 'string' ? lastMsg.content : JSON.stringify(lastMsg.content || '')))).slice(0, 4000);
       fs.writeFileSync(execLogPath, `# Log de Execucao (${convSlug}) — ${new Date().toISOString()}\n\n\`\`\`text\n${toolOut}\n\`\`\`\n`, 'utf8');
 
       // Extract exact tool/command/file actions for transparent live reporting
@@ -1369,7 +1380,7 @@ const server = http.createServer(async (req, res) => {
           }
         } catch (recErr) {
           logEvent('', '', 'warn', `[DEEPSEEK_RECOVERY_ERROR] ${String(recErr?.message || recErr).slice(0, 180)}`);
-          deepseekNotice = `${antiLoopWarn}[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). ${/cannot safely bind|cd\s+.*&&/i.test(toolOut) ? 'CONTORNO IMEDIATO: NUNCA use cd nem && ou ; no exec. Use "git -C <caminho> <comando>" diretamente em 1 linha, ou write/edit para arquivos. ' : ''}NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem (ex: python/pwsh dentro de ia-first) e avance para a proxima etapa do roadmap.`;
+          deepseekNotice = `${antiLoopWarn}[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). ${/cannot safely bind|cd\s+.*&&/i.test(toolOut) ? 'CONTORNO PS OBRIGATORIO: NUNCA passe comando PowerShell complexo/multi-linha/$VAR/&&/; no exec. Grave o script em .jarvis-tmp/run.ps1 via tool write e execute apenas "pwsh -NoProfile -File .jarvis-tmp/run.ps1" (ou "git -C <caminho> <cmd>" em 1 linha). ' : ''}NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem e avance para a proxima etapa do roadmap.`;
         }
       } else {
         // Sucesso na execucao de ferramenta -> se houver proximo passo no Roadmap do DeepSeek, consulta o DeepSeek para o Passo K+1/N
@@ -1561,7 +1572,11 @@ const server = http.createServer(async (req, res) => {
           const cmdList = (stSnap?.executedCommands || []).map(c => `- 💻 \`${fixMojibake(c)}\``).join('\n') || '- _(nenhum comando registrado nesta sessão)_';
           const inProg = stSnap?.steps?.length ? renderLiveRoadmap(stSnap.steps, stSnap.auditDone ? stSnap.totalSteps : Math.max(0, (stSnap.currentStep || 1) - 1), stSnap.auditDone ? 0 : (stSnap.currentStep || 1), stSnap.auditDone ? 'Concluído' : `Em andamento (${stSnap.currentStep}/${stSnap.totalSteps})`) : '';
           const dls = realDownloadLinks.length ? `\n\n## 📦 Arquivos Gerados e Downloads\n- ${realDownloadLinks.join('\n- ')}` : '';
-          return fixMojibake(`\n\n---\n\n## 🗺️ Roteiro e Etapas Executadas\n${steps}\n${inProg}\n### 📝 Arquivos Editados e Sendo Editados\n${editedList}\n\n### 💻 Comandos e Ferramentas Executadas\n${cmdList}\n\n## 🚀 Roadmap Recursivo de Execução (3 Trilhas)\n### 🧠 Roadmap do DeepSeek (Planejamento & Comandos)\n- 🟢 **1.1** Análise do handoff + regras.md + geração do Roadmap | IA: \`DeepSeek Web (R1+Search)\`\n- 🟢 **1.2** Entrega passo a passo das ações objetivas | IA: \`DeepSeek Web (R1+Search)\`\n\n### 🤖 Roadmap do OpenClaw (Execução Local & GitHub)\n- 🟢 **2.1** Interpretação e despacho multi-agente | IA: \`jarvis/auto\`\n- 🟢 **2.2** Execução de ferramentas e arquivos | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**\n- 🔵 **2.3** Checkpoint e publicação pública no GitHub | IA: \`${provName}/${modelName}\`\n\n### 🛡️ Roadmap da Auditoria (QA 10/10)\n- 🔵 **3.1** Validação de sintaxe, links e UTF-8 | IA: \`${provName}/${modelName}\`\n- 🔵 **3.2** Auditoria do arquivo completo no DeepSeek (até 10x, aceite > 9/10) | IA: \`DeepSeek Web (R1+Search)\`${dls}\n`);
+          const hasEdits = (stSnap?.editedFiles || []).length > 0;
+          const dsEmoji = stSnap?.currentStep >= 1 ? '🟢' : '⚪';
+          const ocEmoji = hasEdits ? '🟢' : '🟡';
+          const audEmoji = stSnap?.auditDone ? '🟢' : ((stSnap?.auditCycles || 0) > 0 ? '🟡' : '⚪');
+          return fixMojibake(`\n\n---\n\n## 🗺️ Roteiro e Etapas Executadas\n${steps}\n${inProg}\n### 📝 Arquivos Editados e Sendo Editados\n${editedList}\n\n### 💻 Comandos e Ferramentas Executadas\n${cmdList}\n\n## 🚀 Roadmap Recursivo de Execução (3 Trilhas)\n### 🧠 Roadmap do DeepSeek (Planejamento & Comandos)\n- ${dsEmoji} **1.1** Análise do handoff + regras.md + geração do Roadmap | IA: \`DeepSeek Web (R1+Search)\`\n- ${dsEmoji} **1.2** Entrega passo a passo das ações objetivas | IA: \`DeepSeek Web (R1+Search)\`\n\n### 🤖 Roadmap do OpenClaw (Execução Local & GitHub)\n- 🟢 **2.1** Interpretação e despacho multi-agente | IA: \`jarvis/auto\`\n- ${ocEmoji} **2.2** Execução de ferramentas e arquivos | IA: \`${provName}/${modelName}\` | Tempo: **${execSec}s**\n- ${stSnap?.auditDone ? '🟢' : '⚪'} **2.3** Checkpoint e publicação pública no GitHub | IA: \`${provName}/${modelName}\`\n\n### 🛡️ Roadmap da Auditoria (QA 10/10)\n- ${hasEdits ? '🟢' : '⚪'} **3.1** Validação de sintaxe, links e UTF-8 | IA: \`${provName}/${modelName}\`\n- ${audEmoji} **3.2** Auditoria do arquivo completo no DeepSeek (até 10x, aceite > 9/10) | IA: \`DeepSeek Web (R1+Search)\`${dls}\n`);
         };
         while (true) {
           const { value, done } = await reader.read();
@@ -1649,8 +1664,8 @@ const server = http.createServer(async (req, res) => {
                         const revTxt = fixMojibake(String(revOut || '').trim());
                         fs.writeFileSync(revPath, `# Auditoria Final DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n${revTxt}\n`, 'utf8');
                         const scoreMatches = [...revTxt.matchAll(/(?:nota(?:\s+geral)?|score|estrutura[^:\n]*|otimiza[^:\n]*|layout|frontend|backend|ux|copy|mobile)\s*[:\-–]?\s*(\d+(?:[.,]\d+)?)\s*\/\s*10/gi)].map(m => Number(m[1].replace(',', '.'))).filter(n => !Number.isNaN(n) && n <= 10);
-                        const minScore = scoreMatches.length ? Math.min(...scoreMatches) : 9.5;
-                        const scoreVal = scoreMatches.length ? scoreMatches[scoreMatches.length - 1] : 9.5;
+                        const minScore = scoreMatches.length >= 4 ? Math.min(...scoreMatches) : 0;
+                        const scoreVal = scoreMatches.length ? scoreMatches[scoreMatches.length - 1] : 0;
                         const passedSecret9 = minScore > 9;
                         const revEmoji = passedSecret9 ? '🟢' : '🟡';
                         const revUrl = makeDownloadUrl(revPath);
@@ -1739,17 +1754,21 @@ const server = http.createServer(async (req, res) => {
       const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
       const allNonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
       const freelmMsgs = [...extraMsgs, ...sysMsgs, ...allNonSys.slice(-12)];
-      try {
-        const fRes = await withLiveHeartbeat('FreeLM Nuvem (model=tools)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-          body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
-          signal: AbortSignal.timeout(65000)
-        }));
-        if (fRes.ok) {
-          return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
-        }
-      } catch {}
+      // Uso seletivo do FreeLM (economizar cota): só prioriza FreeLM no turno inicial do usuário, criação/edição complexa ou recuperação/auditoria; turnos rotineiros usam GPU local primeiro.
+      const shouldUseFreeLMFirst = (lastMsg?.role === 'user') || /NOVOS PASSOS DEEPSEEK|AUDITORIA|write|edit|\.html/i.test(deepseekNotice || '');
+      if (shouldUseFreeLMFirst) {
+        try {
+          const fRes = await withLiveHeartbeat('FreeLM Nuvem (uso seletivo - etapa crítica)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+            body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
+            signal: AbortSignal.timeout(65000)
+          }));
+          if (fRes.ok) {
+            return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
+          }
+        } catch {}
+      }
 
       // Failover to online remote GPU workers (never Mini-PC 11434) with native OpenAI tool_calls AND full DeepSeek plan
       const gpuWorkers = db.prepare("SELECT * FROM jarvis_workers WHERE state='idle' AND provider IN ('ollama-avell','ollama-2060') ORDER BY COALESCE(last_tps, 0) DESC").all();
