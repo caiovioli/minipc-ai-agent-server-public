@@ -1330,6 +1330,21 @@ const server = http.createServer(async (req, res) => {
         emitProgress(`\n💻 **Executado:** ${lastActions.map(a => `\`${a}\``).join(' | ')}${touchedFiles.length ? `\n📝 **Arquivo(s) editado(s):** ${touchedFiles.map(f => `\`${f}\``).join(', ')}` : ''}\n`);
       }
 
+      // Anti-loop: detect identical repeated tool_calls across recent assistant turns
+      const recentSigs = [];
+      for (const m of msgs.slice(-8)) {
+        if (m && m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+          for (const tc of m.tool_calls) {
+            recentSigs.push(`${tc?.function?.name || ''}:${typeof tc?.function?.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc?.function?.arguments || {})}`);
+          }
+        }
+      }
+      const lastSig = recentSigs[recentSigs.length - 1] || '';
+      const repeatCount = lastSig ? recentSigs.filter(s => s === lastSig).length : 0;
+      const antiLoopWarn = repeatCount >= 2
+        ? `\n[ANTI-LOOP OBRIGATORIO]: Voce repetiu "${lastSig.slice(0, 120)}" ${repeatCount}x seguidas. PROIBIDO repetir esta chamada. ${/escapes sandbox/i.test(toolOut) ? 'Seu workspace e EXCLUSIVAMENTE C:\\ai-server\\workspaces\\ia-first (NUNCA use ls/read em C:\\ai-server\\docs). ' : ''}Avance imediatamente para write/edit/exec em C:\\ai-server\\workspaces\\ia-first\\projects\\.\n`
+        : '';
+
       if (/error|denied|failed|exception|timeout|falhou/i.test(toolOut)) {
         try {
           const recPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-deepseek-recovery.md`);
@@ -1350,11 +1365,11 @@ const server = http.createServer(async (req, res) => {
             appendLearningToRegras(`BLOQUEIO: ${firstErrLine.slice(0, 100)} -> CONTORNO: ${contornoLine.replace(/^\s*[-*]\s*/, '').slice(0, 110)}`);
           }
           if (recPlan) {
-            deepseekNotice = `[EXEC LOG]: ${execLogPath}\n[NOVOS PASSOS DEEPSEEK]: ${recPath}\n\n${recPlan.slice(0, 16000)}\n\nGARANTIA ANTI-PARADA: NAO interrompa o trabalho por este erro. Interprete o que ja foi entregue, aplique o contorno acima (ou avance para a proxima etapa viavel do roadmap) e continue ate concluir.`;
+            deepseekNotice = `${antiLoopWarn}[EXEC LOG]: ${execLogPath}\n[NOVOS PASSOS DEEPSEEK]: ${recPath}\n\n${recPlan.slice(0, 16000)}\n\nGARANTIA ANTI-PARADA: NAO interrompa o trabalho por este erro. Interprete o que ja foi entregue, aplique o contorno acima (ou avance para a proxima etapa viavel do roadmap) e continue ate concluir.`;
           }
         } catch (recErr) {
           logEvent('', '', 'warn', `[DEEPSEEK_RECOVERY_ERROR] ${String(recErr?.message || recErr).slice(0, 180)}`);
-          deepseekNotice = `[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). ${/cannot safely bind|cd\s+.*&&/i.test(toolOut) ? 'CONTORNO IMEDIATO: NUNCA use cd nem && ou ; no exec. Use "git -C <caminho> <comando>" diretamente em 1 linha, ou write/edit para arquivos. ' : ''}NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem (ex: python/pwsh dentro de ia-first) e avance para a proxima etapa do roadmap.`;
+          deepseekNotice = `${antiLoopWarn}[AVISO DE RECUPERACAO]: O passo anterior falhou (${firstErrLine || 'erro de execucao'}). ${/cannot safely bind|cd\s+.*&&/i.test(toolOut) ? 'CONTORNO IMEDIATO: NUNCA use cd nem && ou ; no exec. Use "git -C <caminho> <comando>" diretamente em 1 linha, ou write/edit para arquivos. ' : ''}NAO pare: interprete o que ja foi entregue no workspace, contorne o bloqueio com outra abordagem (ex: python/pwsh dentro de ia-first) e avance para a proxima etapa do roadmap.`;
         }
       } else {
         // Sucesso na execucao de ferramenta -> se houver proximo passo no Roadmap do DeepSeek, consulta o DeepSeek para o Passo K+1/N
@@ -1440,6 +1455,9 @@ const server = http.createServer(async (req, res) => {
         } catch (stErr) {
           logEvent('', '', 'warn', `[DEEPSEEK_STEP_ERROR] ${String(stErr?.message || stErr).slice(0, 160)}`);
         }
+      }
+      if (antiLoopWarn && !deepseekNotice.includes('[ANTI-LOOP OBRIGATORIO]')) {
+        deepseekNotice = `${antiLoopWarn}\n${deepseekNotice}`.trim();
       }
     }
 
@@ -1630,7 +1648,7 @@ const server = http.createServer(async (req, res) => {
                         const revSec = ((Date.now() - tRev0) / 1000).toFixed(1);
                         const revTxt = fixMojibake(String(revOut || '').trim());
                         fs.writeFileSync(revPath, `# Auditoria Final DeepSeek (${convSlug}) — ${new Date().toISOString()}\n\n${revTxt}\n`, 'utf8');
-                        const scoreMatches = [...revTxt.matchAll(/(\d+(?:[.,]\d+)?)\s*\/\s*10/g)].map(m => Number(m[1].replace(',', '.'))).filter(n => !Number.isNaN(n) && n <= 10);
+                        const scoreMatches = [...revTxt.matchAll(/(?:nota(?:\s+geral)?|score|estrutura[^:\n]*|otimiza[^:\n]*|layout|frontend|backend|ux|copy|mobile)\s*[:\-–]?\s*(\d+(?:[.,]\d+)?)\s*\/\s*10/gi)].map(m => Number(m[1].replace(',', '.'))).filter(n => !Number.isNaN(n) && n <= 10);
                         const minScore = scoreMatches.length ? Math.min(...scoreMatches) : 9.5;
                         const scoreVal = scoreMatches.length ? scoreMatches[scoreMatches.length - 1] : 9.5;
                         const passedSecret9 = minScore > 9;
