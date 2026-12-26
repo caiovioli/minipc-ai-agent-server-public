@@ -2587,6 +2587,47 @@ loadInitial().then(connectSSE);
         }
       };
 
+      const completeActiveNativeGoalIfNeeded = async (sKey) => {
+        try {
+          if (!sKey) return;
+          const envVars = { ...process.env };
+          try {
+            if (fs.existsSync('C:\\ai-server\\secrets\\.env')) {
+              for (const line of fs.readFileSync('C:\\ai-server\\secrets\\.env', 'utf8').split(/\r?\n/)) {
+                const m = line.match(/^(FREELM_SERVER_KEY|OPENCLAW_GATEWAY_PASSWORD)=(.+)$/);
+                if (m) envVars[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
+              }
+            }
+          } catch {}
+          const listOut = await execFileAsync('C:\\ai-server\\node24\\node.exe', [
+            'C:\\ai-server\\openclaw\\node_modules\\openclaw\\openclaw.mjs',
+            'gateway', 'call', 'sessions.list',
+            '--params', JSON.stringify({ search: sKey.split(':').pop() || sKey, limit: 10 }),
+            '--json'
+          ], { timeout: 12000, env: envVars });
+          const parsed = JSON.parse(String(listOut?.stdout || '{}'));
+          const sess = (parsed.sessions || []).find(s => s.key === sKey);
+          if (sess?.goal?.id && sess.goal.status === 'active' && sess.sessionId) {
+            await execFileAsync('C:\\ai-server\\node24\\node.exe', [
+              'C:\\ai-server\\openclaw\\node_modules\\openclaw\\openclaw.mjs',
+              'gateway', 'call', 'sessions.goal.update',
+              '--params', JSON.stringify({
+                sessionKey: sKey,
+                sessionId: sess.sessionId,
+                goalId: sess.goal.id,
+                operationId: crypto.randomUUID(),
+                issuedAtMs: Date.now(),
+                action: 'complete'
+              }),
+              '--json'
+            ], { timeout: 12000, env: envVars });
+            logEvent('', '', 'info', `Goal nativo ${sess.goal.id} marcado como complete automaticamente (${sKey}).`);
+          }
+        } catch (gErr) {
+          logEvent('', '', 'warn', `[GOAL_AUTO_COMPLETE_ERR] ${String(gErr?.message || gErr).slice(0, 140)}`);
+        }
+      };
+
       const pipeUpstream = async (upRes, nodeName, provName, modelName, retryFn = null) => {
         stopKeepalive();
         if (!res.headersSent) {
@@ -2643,6 +2684,9 @@ loadInitial().then(connectSSE);
             if (chunkStr.includes('"tool_calls"')) {
               sawToolCalls = true;
               flushPending();
+        if (sawTextContent && !sawToolCalls && activeSessionKey && /(?:objetivo\s+est[aá]\s+totalmente\s+alcan[cç]ado|todos\s+os\s+trabalhos\s+do\s+objetivo\s+foram\s+conclu[ií]dos|objetivo\s+conclu[ií]do.*n[aã]o\s+h[aá]\s+trabalho\s+restante|goal\s+completed)/i.test(textAcc)) {
+          void completeActiveNativeGoalIfNeeded(activeSessionKey);
+        }
             }
             for (const line of chunkStr.split('\n')) {
               if (line.startsWith('data:') && !line.includes('[DONE]')) {
@@ -2789,6 +2833,9 @@ loadInitial().then(connectSSE);
                   const block = hasRoadmap ? (auditLine ? `\n\n${auditLine}\n` : '') : `${buildMandatoryRoadmapBlock()}${auditLine ? `\n${auditLine}\n` : ''}`;
                   if (block) {
                     flushPending();
+        if (sawTextContent && !sawToolCalls && activeSessionKey && /(?:objetivo\s+est[aá]\s+totalmente\s+alcan[cç]ado|todos\s+os\s+trabalhos\s+do\s+objetivo\s+foram\s+conclu[ií]dos|objetivo\s+conclu[ií]do.*n[aã]o\s+h[aá]\s+trabalho\s+restante|goal\s+completed)/i.test(textAcc)) {
+          void completeActiveNativeGoalIfNeeded(activeSessionKey);
+        }
                     const extraChunk = `data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: block }, finish_reason: null }] })}\n\n`;
                     const idx = chunkStr.indexOf('data: [DONE]');
                     res.write(chunkStr.slice(0, idx) + extraChunk + chunkStr.slice(idx));
@@ -2836,6 +2883,9 @@ loadInitial().then(connectSSE);
                 }
                 if (prepBlock) {
                   flushPending();
+        if (sawTextContent && !sawToolCalls && activeSessionKey && /(?:objetivo\s+est[aá]\s+totalmente\s+alcan[cç]ado|todos\s+os\s+trabalhos\s+do\s+objetivo\s+foram\s+conclu[ií]dos|objetivo\s+conclu[ií]do.*n[aã]o\s+h[aá]\s+trabalho\s+restante|goal\s+completed)/i.test(textAcc)) {
+          void completeActiveNativeGoalIfNeeded(activeSessionKey);
+        }
                   const extraChunk = `data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: prepBlock }, finish_reason: null }] })}\n\n`;
                   const idx = chunkStr.indexOf('data: [DONE]');
                   res.write(chunkStr.slice(0, idx) + extraChunk + chunkStr.slice(idx));
@@ -2883,6 +2933,9 @@ loadInitial().then(connectSSE);
                 }
                 if (fastAuditBlock) {
                   flushPending();
+        if (sawTextContent && !sawToolCalls && activeSessionKey && /(?:objetivo\s+est[aá]\s+totalmente\s+alcan[cç]ado|todos\s+os\s+trabalhos\s+do\s+objetivo\s+foram\s+conclu[ií]dos|objetivo\s+conclu[ií]do.*n[aã]o\s+h[aá]\s+trabalho\s+restante|goal\s+completed)/i.test(textAcc)) {
+          void completeActiveNativeGoalIfNeeded(activeSessionKey);
+        }
                   const extraChunk = `data: ${JSON.stringify({ id: compId, object: 'chat.completion.chunk', created, model: outModelId, choices: [{ index: 0, delta: { content: fastAuditBlock }, finish_reason: null }] })}\n\n`;
                   const idx = chunkStr.indexOf('data: [DONE]');
                   res.write(chunkStr.slice(0, idx) + extraChunk + chunkStr.slice(idx));
@@ -2894,6 +2947,9 @@ loadInitial().then(connectSSE);
           if (stream && !flushedText && !sawToolCalls) {
             if (textAcc.trim().length >= 16 && !/^\s*(?:\{|```|<function=|<tool_call>|<\|tool_call_start\|>)/i.test(textAcc) && !/<function=|<\|tool_call_start\|>/i.test(textAcc)) {
               flushPending();
+        if (sawTextContent && !sawToolCalls && activeSessionKey && /(?:objetivo\s+est[aá]\s+totalmente\s+alcan[cç]ado|todos\s+os\s+trabalhos\s+do\s+objetivo\s+foram\s+conclu[ií]dos|objetivo\s+conclu[ií]do.*n[aã]o\s+h[aá]\s+trabalho\s+restante|goal\s+completed)/i.test(textAcc)) {
+          void completeActiveNativeGoalIfNeeded(activeSessionKey);
+        }
               res.write(Buffer.from(value));
             } else {
               pendingBuffer.push(Buffer.from(value));
@@ -2903,6 +2959,9 @@ loadInitial().then(connectSSE);
           }
         }
         flushPending();
+        if (sawTextContent && !sawToolCalls && activeSessionKey && /(?:objetivo\s+est[aá]\s+totalmente\s+alcan[cç]ado|todos\s+os\s+trabalhos\s+do\s+objetivo\s+foram\s+conclu[ií]dos|objetivo\s+conclu[ií]do.*n[aã]o\s+h[aá]\s+trabalho\s+restante|goal\s+completed)/i.test(textAcc)) {
+          void completeActiveNativeGoalIfNeeded(activeSessionKey);
+        }
         recordTelemetry(nodeName, provName, modelName, 0, 0, null, Date.now() - startedTools, upRes.ok ? 'ok' : `http_${upRes.status}`);
         return res.end();
       };
@@ -2998,12 +3057,12 @@ loadInitial().then(connectSSE);
       const cloudNonSys = (allNonSys.length > 6 && hermesFailoverCache.get(convSlug)?.msgs?.length)
         ? [...hermesFailoverCache.get(convSlug).msgs.slice(-2), ...allNonSys.slice(-4)]
         : allNonSys.slice(-6);
-      const freelmMsgs = compactForCloud([...extraMsgs, ...liveStateNote, ...sysMsgs, ...cloudNonSys], 20000);
+      const freelmMsgs = compactForCloud([...extraMsgs, ...liveStateNote, ...sysMsgs, ...cloudNonSys], 14000);
       const freelmModelAlias = filteredTools.length > 0 ? 'tools' : 'fast';
-      // Uso seletivo do FreeLM (economizar cota): só prioriza FreeLM no turno inicial do usuário, criação/edição complexa ou recuperação/auditoria; turnos rotineiros usam GPU local primeiro.
+      // Roteamento por complexidade: tarefas simples vão para IA local (Avell); tarefas médias/complexas (código, debug, multi-arquivo, VPS/RCON, /goal com tools) vão direto ao FreeLM (com Avell como fallback).
       const isPresentationOnly = isFastMode && effectiveFastStage === 'awaiting_confirmation';
       const isPrepStage = isFastMode && effectiveFastStage === 'preparing_files';
-      const isComplexTask = /NOVOS PASSOS DEEPSEEK|AUDITORIA|\.html|landing|pagina|criar\s+.*arquivo|aplicar\s+melhorias/i.test(`${effectiveObjective} ${deepseekNotice || ''}`);
+      const isComplexTask = /NOVOS PASSOS DEEPSEEK|AUDITORIA|\.(?:html|lua|js|mjs|ts|py|ps1|css|sql)\b|landing|pagina|criar\s+.*arquivo|aplicar\s+melhorias|debug|corrigir|bug|vps|ssh|scp|rcon|fivem|github|edit|refator/i.test(`${effectiveObjective} ${deepseekNotice || ''}`) || (isNativeOpenClawGoal && filteredTools.length > 0);
       const shouldUseFreeLMFirst = !isPresentationOnly && (isPrepStage || isComplexTask || (lastMsg?.role === 'tool' && /error|denied|failed/i.test(String(lastMsg?.content || ''))));
       if (shouldUseFreeLMFirst) {
         try {
