@@ -1174,8 +1174,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     const redactSecrets = (txt) => String(txt || '')
-      .replace(/(ghp_|gho_|ghu_|ghs_|sk-|xox[bp]-)[A-Za-z0-9_\-]{10,}/g, '$1***REDACTED***')
-      .replace(/(PASSWORD|TOKEN|KEY|SECRET|PASS)\s*([=:])\s*([^\s"'`]{6,})/gi, '$1$2***REDACTED***');
+      .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[PRIVATE_KEY_REDACTED]')
+      .replace(/(ghp_|gho_|ghu_|ghs_|github_pat_|gsk_|nvapi-|cfut_|AIza|sk-|xox[bp]-)[A-Za-z0-9_\-]{8,}/g, '$1***REDACTED***')
+      .replace(/(Bearer\s+)[A-Za-z0-9._\-]{10,}/gi, '$1***REDACTED***')
+      .replace(/(rcon_password\s+)("?)([^"\r\n\s]{4,})\2/gi, '$1$2***REDACTED***$2')
+      .replace(/(PASSWORD|TOKEN|KEY|SECRET|PASS|SENHA)\s*([=:])\s*([^\s"'`]{6,})/gi, '$1$2***REDACTED***');
     const headerSessionKey = String(req.headers['x-openclaw-session-key'] || '').trim();
     const sessionKeyMatch = String(lastUserRaw || '').match(/"sessionKey"\s*:\s*"([^"]+)"/i);
     if (headerSessionKey) lastActiveSessionKey = headerSessionKey;
@@ -1541,16 +1544,11 @@ const server = http.createServer(async (req, res) => {
 
     const synthesizeSmartHandoff = async (latestMsg, transcript, skillsCtx = '') => {
       const synthStarted = Date.now();
-      if (msgs.length <= 2 && String(latestMsg || '').length >= 40 && !isContinuePrompt(latestMsg)) {
-        const fastHandoff = [
-          `### Objetivo Real Consolidado\n${latestMsg}`,
-          `### O Que Já Foi Feito\nInício da tarefa; referência/contexto anexado.`,
-          `### Skills Superpowers / Ponytails Aplicáveis\n${skillsCtx || 'using-superpowers, writing-plans, executing-plans, verification-before-completion'}`
-        ].join('\n\n');
-        return { text: fastHandoff, modelUsed: 'instant-local', durationSec: '0.0' };
-      }
+      const safeLatest = redactSecrets(latestMsg);
+      const safeTranscript = redactSecrets(transcript);
+      // Sempre interpreta a primeira mensagem/codigo localmente na GPU do Avell (ilimitada, R$ 0) antes de enviar para IAs online
       let hermesNote = '';
-      let effectiveTranscript = transcript;
+      let effectiveTranscript = safeTranscript;
       if (transcript && transcript.length > 3500) {
         const tH0 = Date.now();
         const chunkMsgs = transcript.split('\n').filter(Boolean).map(l => ({ role: 'user', content: l }));
@@ -1564,6 +1562,7 @@ const server = http.createServer(async (req, res) => {
         'Você é o Preparador de Handoff do Jarvis.',
         'Analise TODO o histórico da conversa do OpenClaw + as skills Superpowers/Ponytails disponíveis + a última mensagem do usuário.',
         'NUNCA repita apenas "continue", "faz", "sim" ou frases curtas sem contexto.',
+        'NUNCA inclua senhas, tokens, chaves privadas ou segredos no handoff (substitua por ***REDACTED***).',
         'Escreva em português um handoff claro e autossuficiente para o DeepSeek saber exatamente do que se trata o projeto, o que já foi feito, quais skills aplicar e o que precisa ser feito agora.',
         'Formato obrigatório:',
         '### Objetivo Real Consolidado',
@@ -1577,7 +1576,7 @@ const server = http.createServer(async (req, res) => {
         '### Skills Superpowers / Ponytails Aplicáveis',
         '(escolha 2-4 skills da lista abaixo para guiar planejamento, execução e auditoria)'
       ].join('\n');
-      const synthUser = `Última mensagem do usuário: "${latestMsg}"\n\nSkills disponíveis (Superpowers & Ponytails):\n${skillsCtx || '(padrão)'}\n\nHistórico da conversa no OpenClaw:\n${effectiveTranscript || '(primeira mensagem da conversa)'}`;
+      const synthUser = redactSecrets(`Última mensagem do usuário: "${safeLatest}"\n\nSkills disponíveis (Superpowers & Ponytails):\n${skillsCtx || '(padrão)'}\n\nHistórico da conversa no OpenClaw:\n${effectiveTranscript || '(primeira mensagem da conversa)'}`);
 
       // 1) Tenta Avell GPU local primeiro (ilimitado, zero cota de nuvem)
       for (const m of ['qwen2.5:1.5b', 'exaone-deep:2.4b']) {
@@ -1715,7 +1714,7 @@ const server = http.createServer(async (req, res) => {
         try {
           const matches = String(ctxText || '').match(/[A-Za-z0-9_.\-\\/:]+\.(?:html|css|js|mjs|ts|py|ps1|json|md|txt)\b/gi) || [];
           for (const rawM of matches) {
-            if (/secrets|\.env|\.key|credentials|handoff|deepseek-plan|exec-log|\.jarvis-|AGENTS\.md|SOUL\.md|IDENTITY\.md|USER\.md|DREAMS\.md|regras\.md/i.test(rawM)) continue;
+            if (/secrets|\.env|\.key|\.pem|\.cfg|\.pub|rcon|id_ed25519|topwanted_vps|credentials|password|token|handoff|deepseek-plan|exec-log|\.jarvis-|AGENTS\.md|SOUL\.md|IDENTITY\.md|USER\.md|DREAMS\.md|regras\.md/i.test(rawM)) continue;
             const candidate = path.isAbsolute(rawM)
               ? rawM
               : (fs.existsSync(path.join(wsRoot, rawM)) ? path.join(wsRoot, rawM) : path.join(wsRoot, path.basename(rawM)));
@@ -1737,7 +1736,7 @@ const server = http.createServer(async (req, res) => {
       }
       const dlDir = path.join('C:\\ai-server\\workspaces\\ia-first\\.jarvis-downloads', `${tsTag}-${convSlug}`);
 
-      const handoffMd = [
+      const handoffMd = redactSecrets([
         `# Handoff Contextualizado para DeepSeek (${convSlug}) — ${new Date().toISOString()}`,
         '',
         '## Objetivo Real / Última Mensagem do Usuário',
@@ -1751,7 +1750,7 @@ const server = http.createServer(async (req, res) => {
         '',
         '## Instrução',
         'Considere TODO o histórico acima, os passos anteriores, os arquivos do projeto anexados e as skills Superpowers/Ponytails disponíveis. Siga integralmente as regras, o ambiente, o formato de resposta e o padrão máximo 10/10 descritos no arquivo `regras.md` anexado.'
-      ].join('\n');
+      ].join('\n'));
       fs.writeFileSync(handoffPath, handoffMd, 'utf8');
 
       const roadmapMdPath = path.join(HANDOFFS_DIR, `${tsTag}-${convSlug}-roadmap.md`);
@@ -2585,7 +2584,7 @@ const server = http.createServer(async (req, res) => {
           const m = arr[i];
           if (!m) continue;
           const isRecent = i >= arr.length - 2;
-          const raw = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
+          const raw = redactSecrets(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || ''));
           const cap = m.role === 'system' ? 7500 : (isRecent ? 3500 : 1200);
           const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[resumido p/ economia de tokens]` : raw;
           if (budget - clipped.length < 0 && out.length >= 2) continue;
@@ -2641,7 +2640,7 @@ const server = http.createServer(async (req, res) => {
         const out = [];
         for (const m of arr) {
           if (!m) continue;
-          const raw = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
+          const raw = redactSecrets(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || ''));
           const cap = m.role === 'system' ? 2500 : 1000;
           const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[compactado; plano completo em C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md]` : raw;
           if (budget - clipped.length < 0 && out.length >= 2) continue;
