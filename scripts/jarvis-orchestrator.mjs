@@ -1190,7 +1190,10 @@ const server = http.createServer(async (req, res) => {
     const msgs = Array.isArray(body.messages) ? body.messages : [];
     const lastMsg = msgs[msgs.length - 1];
     const lastUser = [...msgs].reverse().find(m => m && m.role === 'user');
-    const lastUserRaw = String(typeof lastUser?.content === 'string' ? lastUser.content : JSON.stringify(lastUser?.content || '')).trim();
+    const unwrapContentText = (c) => Array.isArray(c)
+      ? c.map(p => (typeof p === 'string' ? p : (p?.type === 'text' && typeof p.text === 'string' ? p.text : ''))).filter(Boolean).join('\n')
+      : (typeof c === 'string' ? c : JSON.stringify(c || ''));
+    const lastUserRaw = String(unwrapContentText(lastUser?.content)).trim();
 
     const HANDOFFS_DIR = 'C:\\ai-server\\logs\\handoffs';
     const REGRAS_PATH = 'C:\\ai-server\\docs\\regras.md';
@@ -1381,7 +1384,7 @@ const server = http.createServer(async (req, res) => {
     const pinnedGoalEntry = getSessionGoalEntry(activeSessionKey);
     const pinnedGoal = pinnedGoalEntry?.goal || '';
     const isInfiniteGoal = Boolean(pinnedGoalEntry?.infinite);
-    const isInternalUtility = /exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:|openclaw exec completion|exec completed/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
+    const isInternalUtility = /pre-compaction memory flush|exec.*review|approval|risk=|allowlist|conversation label|session title|generate a short title|for this turn only|end openclaw runtime context|block from openclaw runtime|tools allowed by policy|deferred tool schemas|write the context checkpoint for this session|message index \(\[m:|openclaw exec completion|exec completed/i.test(lastUserRaw.slice(0, 1200)) || cleanObjective.length < 2;
     const isContinuePrompt = (txt) => /^(?:continue|continua|continuar|retomar|retome|prossiga|prosseguir|segue|seguindo|pode continuar|vai|manda ver|resume|go on)(?:\s+(?:at[eé]\s+o\s+fim|at[eé]\s+o\s+final|daqui|agora|por\s+favor|isso|a\s+tarefa|o\s+projeto))?[.!?\s]*$/i.test(String(txt || '').trim());
     const wantsImmediateExec = (txt) => /\b(?:executar\s+de\s+imediato|execute\s+de\s+imediato|executa\s+de\s+imediato|rodar\s+de\s+imediato|roda\s+de\s+imediato|executar\s+direto|executa\s+direto|pode\s+executar\s+(?:direto|agora|ja|já)|sem\s+confirmar|n[aã]o\s+precisa\s+confirmar|fa[cç]a\s+direto|j[aá]\s+executa|execute\s+immediately|run\s+immediately)\b/i.test(String(txt || ''));
     const isFastConfirmation = (txt) => /^(?:sim|s|ok|okay|confirmo|confirmado|pode|pode\s+(?:fazer|executar|ir|continuar|mandar|rodar|seguir|prosseguir)|manda\s+ver|isso(?:\s+mesmo)?|[eé]\s+isso(?:\s+mesmo)?|exato|correto|aprovado|aprovo|fechado|beleza|blz|bora|vai|segue|continue(?:\s+at[eé]\s+o\s+final)?|executa|execute)\b/i.test(String(txt || '').trim());
