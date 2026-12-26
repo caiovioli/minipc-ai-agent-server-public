@@ -2578,19 +2578,41 @@ const server = http.createServer(async (req, res) => {
 
       const sysMsgs = msgs.filter(m => m && (m.role === 'system' || m.role === 'developer')).slice(0, 1);
       const allNonSys = msgs.filter(m => m && m.role !== 'system' && m.role !== 'developer');
-      const freelmMsgs = [...extraMsgs, ...sysMsgs, ...allNonSys.slice(-12)];
+      const compactForCloud = (arr, maxBudget = 18000) => {
+        let budget = maxBudget;
+        const out = [];
+        for (let i = 0; i < arr.length; i++) {
+          const m = arr[i];
+          if (!m) continue;
+          const isRecent = i >= arr.length - 2;
+          const raw = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
+          const cap = m.role === 'system' ? 7500 : (isRecent ? 3500 : 1200);
+          const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[resumido p/ economia de tokens]` : raw;
+          if (budget - clipped.length < 0 && out.length >= 2) continue;
+          budget -= clipped.length;
+          out.push({ ...m, content: clipped });
+        }
+        return out;
+      };
+      const cloudNonSys = (allNonSys.length > 6 && hermesFailoverCache.get(convSlug)?.msgs?.length)
+        ? [...hermesFailoverCache.get(convSlug).msgs.slice(-2), ...allNonSys.slice(-4)]
+        : allNonSys.slice(-6);
+      const freelmMsgs = compactForCloud([...extraMsgs, ...sysMsgs, ...cloudNonSys], 18000);
+      const freelmModelAlias = filteredTools.length > 0 ? 'tools' : 'fast';
       // Uso seletivo do FreeLM (economizar cota): só prioriza FreeLM no turno inicial do usuário, criação/edição complexa ou recuperação/auditoria; turnos rotineiros usam GPU local primeiro.
-      const shouldUseFreeLMFirst = (lastMsg?.role === 'user') || /NOVOS PASSOS DEEPSEEK|AUDITORIA|write|edit|\.html/i.test(deepseekNotice || '');
+      const isPresentationOnly = isFastMode && fastStage === 'awaiting_confirmation';
+      const isComplexTask = /NOVOS PASSOS DEEPSEEK|AUDITORIA|\.html|landing|pagina|criar\s+.*arquivo|aplicar\s+melhorias/i.test(`${effectiveObjective} ${deepseekNotice || ''}`);
+      const shouldUseFreeLMFirst = !isPresentationOnly && (isComplexTask || (lastMsg?.role === 'tool' && /error|denied|failed/i.test(String(lastMsg?.content || ''))));
       if (shouldUseFreeLMFirst) {
         try {
-          const fRes = await withLiveHeartbeat('FreeLM Nuvem (uso seletivo - etapa crítica)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
+          const fRes = await withLiveHeartbeat(`FreeLM Nuvem (${freelmModelAlias} - etapa complexa)`, () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
-            body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
+            body: JSON.stringify({ ...gatedBody, ...(filteredTools.length ? { tools: filteredTools } : {}), messages: freelmMsgs, model: freelmModelAlias }),
             signal: AbortSignal.timeout(25000)
           }));
           if (fRes.ok) {
-            return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
+            return await pipeUpstream(fRes, 'nuvem', 'freelm', freelmModelAlias, makeAutoContinueRetry(freelmMsgs, freelmModelAlias));
           }
         } catch {}
       }
@@ -2627,7 +2649,7 @@ const server = http.createServer(async (req, res) => {
           // Ollama rejects orphan role:'tool' without preceding assistant tool_calls -> convert to user note
           if (m.role === 'tool') {
             out.push({ role: 'user', content: `[Resultado da ferramenta]: ${clipped}` });
-          } else if (!isFastMode) {
+          } else {
             out.push({ ...m, content: clipped });
           }
         }
