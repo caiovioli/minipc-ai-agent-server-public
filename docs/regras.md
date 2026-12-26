@@ -44,7 +44,7 @@
     - **Orquestração:** `qwen2.5:1.5b` (`59.65 t/s`) -> `qwen2.5-coder:1.5b` -> `lfm2.5-thinking:1.2b`
   - `ollama-2060`: `qwen3.5:4b` -> `nemotron-3-nano:4b` (`79.18 t/s`)
 - **Encoding:** sempre gravar arquivos `.md`, `.html`, `.py`, `.json` em UTF-8 explícito no PowerShell (`-Encoding utf8`).
-- **Protocolo Obrigatório de Backup Pré-Edição (Local e VPS):** antes de editar/sobrescrever **qualquer** arquivo já existente (via `write`, `edit` ou `ssh` na VPS), é **obrigatório** salvar primeiro um backup com timestamp do arquivo original (local: `.jarvis-backups\<arquivo>.<ts>.bak`; VPS: `C:\FiveM\qbox-full\ops-backups\jarvis-<ts>\` ou `<arquivo>.bak`) antes de aplicar qualquer alteração. Nunca editar arquivo de produção sem backup prévio verificado.
+- **Protocolo Obrigatório de Backup Duplo Pré-Edição (Local + GitHub `caiovioli/jarvis-preedit-backups`):** antes de editar/sobrescrever **qualquer** arquivo já existente (local ou via `ssh` na VPS), é **obrigatório** rodar primeiro o script de backup pré-edição (`C:\ai-server\node24\node.exe C:\ai-server\scripts\preedit-backup.mjs local "<arquivo>"` ou `vps "<arquivo_vps>"`), que salva o backup local (`.bak`) e envia cópia para o repositório privado exclusivo `caiovioli/jarvis-preedit-backups` (para não poluir os repositórios dos projetos). **Exceção de segurança:** se o arquivo contiver credenciais (`.env`, `.key`, `.pem`, `rcon`, `password`, `token`, chaves privadas), o script faz o backup **somente local** e bloqueia automaticamente o envio ao GitHub.
 
 ## 4. Como Responder (Formato e Padrão 10/10)
 Para o Jarvis considerar sua resposta aprovada (**padrão máximo 10/10**), cumpra todos os critérios abaixo:
