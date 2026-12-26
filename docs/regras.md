@@ -44,6 +44,7 @@
     - **Orquestração:** `qwen2.5:1.5b` (`59.65 t/s`) -> `qwen2.5-coder:1.5b` -> `lfm2.5-thinking:1.2b`
   - `ollama-2060`: `qwen3.5:4b` -> `nemotron-3-nano:4b` (`79.18 t/s`)
 - **Encoding:** sempre gravar arquivos `.md`, `.html`, `.py`, `.json` em UTF-8 explícito no PowerShell (`-Encoding utf8`).
+- **Protocolo Obrigatório de Backup Pré-Edição (Local e VPS):** antes de editar/sobrescrever **qualquer** arquivo já existente (via `write`, `edit` ou `ssh` na VPS), é **obrigatório** salvar primeiro um backup com timestamp do arquivo original (local: `.jarvis-backups\<arquivo>.<ts>.bak`; VPS: `C:\FiveM\qbox-full\ops-backups\jarvis-<ts>\` ou `<arquivo>.bak`) antes de aplicar qualquer alteração. Nunca editar arquivo de produção sem backup prévio verificado.
 
 ## 4. Como Responder (Formato e Padrão 10/10)
 Para o Jarvis considerar sua resposta aprovada (**padrão máximo 10/10**), cumpra todos os critérios abaixo:
@@ -86,3 +87,4 @@ Toda resposta final ao usuário deve conter, além da resposta principal:
   - Se um endpoint exigir admin (`repos/<dono>/<repo>/invitations` -> `403`), trocar imediatamente para o escopo do usuário autenticado (`user/repository_invitations`, `user/memberships/orgs`, `user/repos`).
   - Em qualquer tarefa de CLI (`gh`, `git`, `node`, `pwsh`), testar comandos simples de diagnóstico em 1 linha (`--help`, `status`, `api user/...`) antes de concluir que algo é impossível.
   - **Nunca** usar `|` nem dentro de `--jq "..."` (ex.: proibido `--jq ".[] | ..."`; usar `gh api user/repository_invitations` puro ou `--jq ".[].id"`).
+- `[2026-12-26]` BLOQUEIO: console.error('Uso: node topwanted-rcon.mjs "<comando_rcon>"'); -> CONTORNO: 2.1 Usar a tool write para gravar C:\ai-server\scripts\topwanted-rcon.mjs com:
