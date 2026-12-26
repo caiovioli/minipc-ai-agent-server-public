@@ -1926,7 +1926,20 @@ const server = http.createServer(async (req, res) => {
       };
 
       const pipeUpstream = async (upRes, nodeName, provName, modelName, retryFn = null) => {
-        stopKeepalive();
+        if (!shouldUseFreeLMFirst) {
+        try {
+          const fRes = await withLiveHeartbeat('FreeLM Nuvem (fallback pós-GPU)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+            body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
+            signal: AbortSignal.timeout(25000)
+          }));
+          if (fRes.ok) {
+            return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
+          }
+        } catch {}
+      }
+      stopKeepalive();
         if (!res.headersSent) {
           res.writeHead(upRes.status, {
             'Content-Type': upRes.headers.get('content-type') || (stream ? 'text/event-stream' : 'application/json'),
@@ -2223,7 +2236,12 @@ const server = http.createServer(async (req, res) => {
           const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n...[compactado; plano completo em C:\\ai-server\\workspaces\\ia-first\\.jarvis-latest-plan.md]` : raw;
           if (budget - clipped.length < 0 && out.length >= 2) continue;
           budget -= clipped.length;
-          out.push({ ...m, content: clipped });
+          // Ollama rejects orphan role:'tool' without preceding assistant tool_calls -> convert to user note
+          if (m.role === 'tool') {
+            out.push({ role: 'user', content: `[Resultado da ferramenta]: ${clipped}` });
+          } else {
+            out.push({ ...m, content: clipped });
+          }
         }
         return out;
       };
@@ -2308,6 +2326,19 @@ const server = http.createServer(async (req, res) => {
           }
         }
       }
+      if (!shouldUseFreeLMFirst) {
+        try {
+          const fRes = await withLiveHeartbeat('FreeLM Nuvem (fallback pós-GPU)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+            body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
+            signal: AbortSignal.timeout(25000)
+          }));
+          if (fRes.ok) {
+            return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
+          }
+        } catch {}
+      }
       stopKeepalive();
       if (!res.headersSent) { res.writeHead(503); return res.end(JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponíveis no momento' } })); }
       res.write(`data: ${JSON.stringify({ error: { message: 'FreeLM e workers GPU indisponíveis no momento' } })}\n\n`);
@@ -2316,6 +2347,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (stream) {
+      if (!shouldUseFreeLMFirst) {
+        try {
+          const fRes = await withLiveHeartbeat('FreeLM Nuvem (fallback pós-GPU)', () => fetch('http://127.0.0.1:4000/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${FREELM_KEY}` },
+            body: JSON.stringify({ ...gatedBody, tools: filteredTools, messages: freelmMsgs, model: 'tools' }),
+            signal: AbortSignal.timeout(25000)
+          }));
+          if (fRes.ok) {
+            return await pipeUpstream(fRes, 'nuvem', 'freelm', 'tools', makeAutoContinueRetry(freelmMsgs, 'tools'));
+          }
+        } catch {}
+      }
       stopKeepalive();
       if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       try {
